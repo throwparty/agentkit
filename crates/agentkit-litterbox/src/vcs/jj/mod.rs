@@ -253,7 +253,15 @@ fn tree_from_dir_seeded(root: &Path, dir: &Path, seed: Option<&str>) -> Result<T
         .arg(&git_dir)
         .arg("--work-tree")
         .arg(dir)
-        .args(["add", "-A", "--", "."])
+        .args([
+            "add",
+            "-A",
+            "--",
+            ".",
+            ":(exclude).jj",
+            ":(exclude).git",
+            ":(exclude).litterbox.lock",
+        ])
         .output()
         .map_err(Error::Io)?;
     if !staged.status.success() {
@@ -1600,17 +1608,16 @@ mod tests {
         std::fs::create_dir_all(from.path().join("sub")).expect("from sub");
         std::fs::write(from.path().join("file.txt"), "new").expect("from file");
         std::fs::write(from.path().join("sub").join("file.txt"), "nested").expect("from nested");
-        std::fs::write(to.path().join("host.txt"), "host").expect("host");
         std::fs::write(outside.path().join("host.txt"), "outside").expect("outside host");
-        std::os::unix::fs::symlink(to.path().join("host.txt"), to.path().join("file.txt"))
+        std::os::unix::fs::symlink(outside.path().join("host.txt"), to.path().join("file.txt"))
             .expect("file link");
         std::os::unix::fs::symlink(outside.path(), to.path().join("sub")).expect("dir link");
 
         super::copy_tree(from.path(), to.path()).expect("copy");
 
         assert_eq!(
-            std::fs::read_to_string(to.path().join("host.txt")).expect("host"),
-            "host",
+            std::fs::read_to_string(outside.path().join("host.txt")).expect("host"),
+            "outside",
             "the link target was not written through"
         );
         assert_eq!(

@@ -557,6 +557,35 @@ impl<'a> Reconciler<'a> {
         Ok(())
     }
 
+    /// Snapshot the observed workspace onto the sandbox branch without
+    /// advancing the shared branch.
+    ///
+    /// `Resolver::begin` uses this so pending edits are recorded before it
+    /// reads `ours`, even when the reconciliation plan would only block.
+    pub(crate) async fn snapshot_before_resolution(&self, message: &str) -> Result<(), Error> {
+        let (_state, observed) = self.classify_with(Action::Snapshot, true, true).await?;
+        let workspace = self.workspace_handle();
+        let sandbox_tree = self.vcs.tree(&observed.sandbox).map_err(contract_error)?;
+        if observed.workspace_tree == sandbox_tree {
+            return Ok(());
+        }
+        let Some(source) = &observed.source else {
+            return Err(Error::failed("the workspace was not observed".to_string()));
+        };
+        let revision = self
+            .vcs
+            .snapshot(&workspace, &source.path, message)
+            .map_err(contract_error)?;
+        if !self
+            .vcs
+            .is_ancestor(&revision, &observed.branch)
+            .map_err(contract_error)?
+        {
+            self.record_merge_with(&revision, &observed)?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn replace_workspace_with(
         &self,
         target: &Revision,
