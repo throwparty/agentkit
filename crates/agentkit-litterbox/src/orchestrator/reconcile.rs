@@ -625,6 +625,7 @@ impl<'a> Reconciler<'a> {
             let command = vec![
                 "ln".to_string(),
                 "-sfn".to_string(),
+                "--".to_string(),
                 target.to_string_lossy().into_owned(),
                 format!("{path}/{}", relative.display()),
             ];
