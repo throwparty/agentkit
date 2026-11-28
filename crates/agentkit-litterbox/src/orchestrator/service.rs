@@ -428,7 +428,25 @@ impl Sandboxes {
         let binding = stored.binding();
         let workspace = VcsWorkspace::from_branch(&stored.branch_name);
         let sandbox_ref = sandbox_ref(&stored.branch_name);
-        let (materialised, source, fallback) = match self.vcs.sandbox_tip(&workspace) {
+        let (materialised, source, fallback) = if stored.resolution.is_some() {
+            // The conflict lives in the working copy, not in the saved ref
+            // (which is still `ours` on jj).
+            match self.vcs.working_copy_tip(&workspace) {
+                Ok(revision) => (revision, "sandbox".to_string(), None),
+                Err(error) => {
+                    let shared = self.vcs.tip(&workspace).ok();
+                    return Err(Error::Unavailable {
+                        backend: selected.name().to_string(),
+                        reason: format!(
+                            "sandbox '{name}' has an open resolution but its working copy cannot \
+                             be read: {error}"
+                        ),
+                        remedy: self.absent_sandbox_next(&stored, shared.as_ref()),
+                    });
+                }
+            }
+        } else {
+            match self.vcs.sandbox_tip(&workspace) {
             Ok(revision) => (revision, "sandbox".to_string(), None),
             Err(VcsError::NotFound { .. }) => {
                 if let Some(open) = &stored.resolution {
@@ -488,6 +506,7 @@ impl Sandboxes {
                 }
             }
             Err(error) => return Err(contract_error(error)),
+            }
         };
 
         // The record decides how the workspace is presented, so a
