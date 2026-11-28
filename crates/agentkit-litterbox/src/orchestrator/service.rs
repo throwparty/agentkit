@@ -1838,6 +1838,18 @@ impl Sandboxes {
         let inspection = selected.core().inspect(&stored.sandbox).await?;
         let live = matches!(inspection.status, SandboxStatus::Active);
         let binding = stored.binding();
+        if binding == WorkspaceBinding::Copied
+            && matches!(inspection.status, SandboxStatus::Paused)
+        {
+            // Resume only restarts compute. The old workspace would be
+            // snapshotted over the restored refs by the next command.
+            return Err(Error::Denied {
+                operation: "restore".to_string(),
+                reason: "the sandbox is paused; resume it before restoring so its workspace is \
+                         not left stale"
+                    .to_string(),
+            });
+        }
         let staging = self.vcs.staging(&workspace);
         // A copied workspace is only readable through running compute. When
         // compute is absent or paused, skip the observation and the workspace
@@ -2786,6 +2798,67 @@ mod seam_tests {
         assert_eq!(
             vcs.restored(),
             vec![("branch".to_string(), "target".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn restoring_a_paused_copied_sandbox_is_refused() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("branch")
+                .with_history(vec![
+                    HistoryStep {
+                        revision: Revision::new("branch"),
+                        time: 2,
+                        description: "current".to_string(),
+                        synced: false,
+                    },
+                    HistoryStep {
+                        revision: Revision::new("target"),
+                        time: 1,
+                        description: "older".to_string(),
+                        synced: false,
+                    },
+                ]),
+        );
+        let config = Config {
+            project: crate::config::ProjectConfig {
+                slug: Some("project".to_string()),
+                backends: Some(vec!["test".to_string()]),
+            },
+            ..Config::default()
+        };
+        let sandboxes = Sandboxes::for_test(
+            config,
+            vcs.clone(),
+            false,
+            "project".to_string(),
+            records.path().to_path_buf(),
+            selected(backend),
+        );
+        sandboxes.create("demo").await.expect("create");
+        sandboxes.pause("demo").await.expect("pause");
+
+        let error = sandboxes
+            .restore(
+                "demo",
+                "2",
+                RestoreFlags {
+                    discard_work: true,
+                    discard_resolution: false,
+                },
+            )
+            .await
+            .expect_err("a paused copied sandbox cannot be restored");
+
+        assert!(error.to_string().contains("paused"), "{error}");
+        assert!(
+            vcs.restored().is_empty(),
+            "a refusal writes no refs"
         );
     }
 
