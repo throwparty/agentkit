@@ -365,6 +365,7 @@ impl<'a> Reconciler<'a> {
         let workspace = self.workspace_handle();
         let mut dropped = None;
         let mut post = state;
+        let mut preserved: Option<TempDir> = None;
 
         for step in steps {
             match step {
@@ -380,6 +381,26 @@ impl<'a> Reconciler<'a> {
                         .is_ancestor(&observed.sandbox, &observed.branch)
                         .map_err(contract_error)?
                     {
+                        // A bound working copy is the workspace directory
+                        // itself. Adopting history resets it, so preserve the
+                        // observed dirty content for the following snapshot.
+                        if self.stored.binding() == WorkspaceBinding::Bound
+                            && state.workspace == source::Workspace::Dirty
+                        {
+                            let temp = TempDir::new().map_err(|error| {
+                                Error::failed(format!(
+                                    "could not preserve the workspace: {error}"
+                                ))
+                            })?;
+                            self.vcs
+                                .materialise_tree(
+                                    &workspace,
+                                    &observed.workspace_tree,
+                                    temp.path(),
+                                )
+                                .map_err(contract_error)?;
+                            preserved = Some(temp);
+                        }
                         self.vcs
                             .set_sandbox_tip(&workspace, &observed.branch)
                             .map_err(contract_error)?;
@@ -412,15 +433,20 @@ impl<'a> Reconciler<'a> {
                     post.merge = Merge::None;
                 }
                 Step::Snapshot => {
-                    let Some(source) = &observed.source else {
-                        return Err(Error::failed(
-                            "the plan asked for a snapshot without reading the workspace"
-                                .to_string(),
-                        ));
+                    let path = if let Some(temp) = &preserved {
+                        temp.path().to_path_buf()
+                    } else {
+                        let Some(source) = &observed.source else {
+                            return Err(Error::failed(
+                                "the plan asked for a snapshot without reading the workspace"
+                                    .to_string(),
+                            ));
+                        };
+                        source.path.clone()
                     };
                     let revision = self
                         .vcs
-                        .snapshot(&workspace, &source.path, message)
+                        .snapshot(&workspace, &path, message)
                         .map_err(contract_error)?;
                     if post.merge != Merge::Pending && post.merge != Merge::Resolving {
                         match self.vcs.advance(&workspace, &revision, &observed.branch) {

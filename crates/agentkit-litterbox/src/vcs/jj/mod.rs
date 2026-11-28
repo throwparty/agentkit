@@ -127,6 +127,26 @@ impl JjVcs {
         )?;
         Ok(())
     }
+
+    fn archive(&self, spec: &str, into: &Path) -> Result<(), Error> {
+        let output = std::process::Command::new("git")
+            .current_dir(&self.root)
+            .args(["archive", "--format=tar", spec])
+            .output()
+            .map_err(Error::Io)?;
+        if !output.status.success() {
+            return Err(Error::Backend {
+                operation: "materialise".to_string(),
+                message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        crate::vcs::git_common::archive::unpack(&output.stdout, into).map_err(|error| {
+            Error::Backend {
+                operation: "materialise".to_string(),
+                message: error.to_string(),
+            }
+        })
+    }
 }
 
 fn branch_name(sandbox: &str) -> String {
@@ -534,23 +554,16 @@ impl Vcs for JjVcs {
         revision: &Revision,
         into: &Path,
     ) -> Result<(), Error> {
-        let output = std::process::Command::new("git")
-            .current_dir(&self.root)
-            .args(["archive", "--format=tar", revision.as_str()])
-            .output()
-            .map_err(Error::Io)?;
-        if !output.status.success() {
-            return Err(Error::Backend {
-                operation: "materialise".to_string(),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            });
-        }
-        crate::vcs::git_common::archive::unpack(&output.stdout, into).map_err(|error| {
-            Error::Backend {
-                operation: "materialise".to_string(),
-                message: error.to_string(),
-            }
-        })
+        self.archive(revision.as_str(), into)
+    }
+
+    fn materialise_tree(
+        &self,
+        _workspace: &Workspace,
+        tree: &TreeId,
+        into: &Path,
+    ) -> Result<(), Error> {
+        self.archive(tree.as_str(), into)
     }
 
     fn snapshot_filter(

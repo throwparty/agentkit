@@ -61,6 +61,19 @@ pub trait Vcs: Send + Sync {
         into: &Path,
     ) -> Result<(), Error>;
 
+    /// Unpack the root tree `tree` into `into`.
+    ///
+    /// This materialises observed content that is not a revision, such as a
+    /// dirty bound workspace, so a snapshot can preserve it.
+    fn materialise_tree(
+        &self,
+        _workspace: &Workspace,
+        _tree: &TreeId,
+        _into: &Path,
+    ) -> Result<(), Error> {
+        Err(not_implemented("materialise a tree"))
+    }
+
     /// The transfer predicate for a snapshot of `workspace`, read from
     /// `rules_root`.
     fn snapshot_filter(
