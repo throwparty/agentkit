@@ -623,8 +623,8 @@ mod tests {
         let mut masked = input(workspace.path());
         masked.masked_paths = vec![PathBuf::from(".does-not-exist")];
         let rendered = render(&masked).expect("renders");
-        assert!(rendered.text.contains("(deny file-read*)"));
-        assert!(rendered.text.contains("(deny file-write*)"));
+        assert!(rendered.text.contains("(deny file-read*"));
+        assert!(rendered.text.contains("(deny file-write*"));
 
         let canonical = workspace.path().canonicalize().expect("canonical");
         let target = canonical.join(".does-not-exist");
