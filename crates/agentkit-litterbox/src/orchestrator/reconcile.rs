@@ -422,7 +422,7 @@ impl<'a> Reconciler<'a> {
                         .vcs
                         .snapshot(&workspace, &source.path, message)
                         .map_err(contract_error)?;
-                    if state.merge != Merge::Pending && state.merge != Merge::Resolving {
+                    if post.merge != Merge::Pending && post.merge != Merge::Resolving {
                         match self.vcs.advance(&workspace, &revision, &observed.branch) {
                             Ok(()) => {
                                 self.vcs
