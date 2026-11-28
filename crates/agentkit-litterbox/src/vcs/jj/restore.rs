@@ -38,6 +38,10 @@ pub(super) fn restore(
         && sandbox_tree == target_tree
         && vcs.is_ancestor(&tip, &sandbox_tip)?
     {
+        // The trees match, but the bound working copy can still carry pending
+        // edits. Reset it to the requested tree so `--discard-work` really
+        // discards them.
+        vcs.set_sandbox_tip(workspace, &tip)?;
         vcs.set_synced(workspace, &tip)?;
         return Ok(Restored {
             revision: tip,
