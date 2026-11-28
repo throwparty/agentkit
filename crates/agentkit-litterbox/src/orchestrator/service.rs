@@ -2498,8 +2498,8 @@ mod seam_tests {
     use crate::orchestrator::history::RestoreFlags;
     use crate::orchestrator::outcome::DeleteGuards;
     use crate::sandbox::contract::{
-        BindingSupport, Error, ProvisionStep, ProvisioningClass, ResolvedStep, SandboxRecord,
-        WorkspaceBinding,
+        Backend, BindingSupport, Error, ProvisionStep, ProvisioningClass, ResolvedStep,
+        SandboxRecord, WorkspaceBinding,
     };
     use crate::sandbox::report::State;
     use crate::sandbox::selected::Selected;
@@ -2956,7 +2956,7 @@ mod seam_tests {
         let vcs = crate::testing::git_backend(host.path()).expect("vcs");
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
-        let sandboxes = orchestrator_vcs(records.path(), backend, vcs.clone());
+        let sandboxes = orchestrator_vcs(records.path(), backend.clone(), vcs.clone());
         sandboxes.create("demo").await.expect("create");
 
         let stored = metadata_store::load_sandbox_at(records.path(), "demo")
@@ -2971,6 +2971,15 @@ mod seam_tests {
         // The sandbox rewrites the file.
         let ours = TempDir::new().expect("ours");
         std::fs::write(ours.path().join("greeting.txt"), "ours\n").expect("write");
+        let workspace_path = backend
+            .inspect(&stored.sandbox)
+            .await
+            .expect("inspect")
+            .workspace;
+        backend
+            .upload(&stored.sandbox, ours.path(), &workspace_path)
+            .await
+            .expect("upload ours");
         vcs.snapshot(&workspace, ours.path(), "ours")
             .expect("snapshot");
 

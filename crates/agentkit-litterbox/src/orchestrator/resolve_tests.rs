@@ -271,6 +271,7 @@ async fn finish_reports_a_path_the_resolution_dropped() {
             .with_tree("resolution-revision", "resolved-tree")
             .with_tree("branch-tip", "theirs-tree")
             .with_tree("sandbox-tip", "ours-tree")
+            .with_observed_tree("ours-tree")
             .with_deleted("ours-tree", "resolved-tree", "ours-only.txt")
             .with_changed("ours-tree", "resolved-tree", "ours-edited.txt"),
     );

@@ -126,7 +126,7 @@ impl<'a> Resolver<'a> {
         // publishing the merge over it would drop it from `ours`.
         let reconciler = Reconciler::new(self.vcs, self.stored, self.selected, self.records_dir);
         reconciler
-            .snapshot("litterbox: snapshot before resolution")
+            .snapshot_before_resolution("litterbox: snapshot before resolution")
             .await?;
 
         let branch = self.vcs.tip(&workspace).map_err(contract_error)?;
