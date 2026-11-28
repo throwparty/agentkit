@@ -197,11 +197,35 @@ impl SnapshotSelector for SelectAll {
 /// The tree a directory's contents would produce, through the clone's object
 /// database, without committing.
 fn tree_from_dir(root: &Path, dir: &Path) -> Result<TreeId, Error> {
+    tree_from_dir_seeded(root, dir, None)
+}
+
+/// The tree a directory produces, optionally starting from `seed`'s entries.
+///
+/// A bound workspace can contain files tracked in the saved revision that
+/// `.gitignore` now matches. jj keeps them, so an empty temporary index would
+/// report the clean workspace as dirty.
+fn tree_from_dir_seeded(root: &Path, dir: &Path, seed: Option<&str>) -> Result<TreeId, Error> {
     let index = tempfile::NamedTempFile::new().map_err(Error::Io)?;
     // `git add` rejects a pre-created empty index. It must create the index
     // itself; keep the temporary path so it is removed on drop.
     std::fs::remove_file(index.path()).map_err(Error::Io)?;
     let git_dir = root.join(".git");
+    if let Some(tree) = seed {
+        let seeded = std::process::Command::new("git")
+            .env("GIT_INDEX_FILE", index.path())
+            .arg("--git-dir")
+            .arg(&git_dir)
+            .args(["read-tree", tree])
+            .output()
+            .map_err(Error::Io)?;
+        if !seeded.status.success() {
+            return Err(Error::Backend {
+                operation: "seed the workspace index".to_string(),
+                message: String::from_utf8_lossy(&seeded.stderr).trim().to_string(),
+            });
+        }
+    }
     let staged = std::process::Command::new("git")
         .current_dir(dir)
         .env("GIT_INDEX_FILE", index.path())
@@ -746,8 +770,14 @@ impl Vcs for JjVcs {
             // Bound: read the host directory through a temporary Git index.
             // Running any jj command here would snapshot pending edits into
             // `@`, so a restore would then classify the workspace as clean and
-            // discard them without `--discard-work`.
-            return tree_from_dir(&self.root, &target);
+            // discard them without `--discard-work`. Seed the index from the
+            // saved tree so tracked-but-ignored files remain included.
+            let seed = self
+                .sandbox_tip(workspace)
+                .ok()
+                .map(|revision| ops::tree_id(&self.root, revision.as_str()))
+                .transpose()?;
+            return tree_from_dir_seeded(&self.root, &target, seed.as_deref());
         }
         tree_from_dir(&self.root, staging)
     }
@@ -1481,6 +1511,44 @@ mod tests {
     }
 
     #[test]
+    fn raw_paths_preserve_exotic_bytes() {
+        let paths = super::raw_paths(b"a\tb.txt\0c\n.txt\0");
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], Path::new("a\tb.txt"));
+        assert_eq!(paths[1], Path::new("c\n.txt"));
+    }
+
+    #[test]
+    fn a_tracked_ignored_file_keeps_a_bound_workspace_clean() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+
+        let host = repository();
+        std::fs::write(host.path().join(".gitignore"), "ignored.txt\n").expect("write");
+        std::fs::write(host.path().join("ignored.txt"), "tracked\n").expect("write");
+        git(host.path(), &["add", "-f", "ignored.txt", ".gitignore"]);
+        git(host.path(), &["commit", "-qm", "ignored"]);
+
+        let data = TempDir::new().expect("data");
+        let vcs = JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf())
+            .expect("backend");
+        let prepared = vcs.prepare("demo").expect("prepare");
+        let workspace = prepared.workspace.clone();
+        let base_tree = vcs.tree(&prepared.base).expect("base tree");
+
+        let observed = vcs
+            .observe(&workspace, &vcs.workspace("demo"))
+            .expect("observe");
+
+        assert_eq!(
+            observed, base_tree,
+            "a tracked path matched by .gitignore stays in the tree"
+        );
+    }
+
+    #[test]
     fn a_missing_workspace_is_restored_at_the_saved_revision() {
         unsafe {
             std::env::set_var("JJ_USER", "Test");
@@ -1715,13 +1783,5 @@ mod tests {
 
         vcs.prune().expect("prune");
         assert!(!vcs.root.join(".jj").exists(), "the clone is released");
-    }
-
-    #[test]
-    fn raw_paths_preserve_exotic_bytes() {
-        let paths = super::raw_paths(b"a\tb.txt\0c\n.txt\0");
-        assert_eq!(paths.len(), 2);
-        assert_eq!(paths[0], Path::new("a\tb.txt"));
-        assert_eq!(paths[1], Path::new("c\n.txt"));
     }
 }
