@@ -247,15 +247,22 @@ impl<'a> Resolver<'a> {
         let open = self.open()?;
         let workspace = self.workspace();
         let ours = Revision::new(open.ours.clone());
+        // Read the saved tip before `resolve_abandon` resets it to `ours`:
+        // another snapshot may have moved it, and the deletion comparison
+        // needs the content the sandbox actually holds.
+        let saved = if self.stored.binding() == WorkspaceBinding::Copied {
+            Some(self.vcs.sandbox_tip(&workspace).map_err(contract_error)?)
+        } else {
+            None
+        };
         let revision = self
             .vcs
             .resolve_abandon(&workspace, &ours)
             .map_err(contract_error)?;
-        if self.stored.binding() == WorkspaceBinding::Copied {
+        if let Some(saved) = saved {
             // The sandbox holds the conflict tree unless a later snapshot
             // moved the saved baseline. Deletions are relative to the content
             // the sandbox actually has, not to `ours`.
-            let saved = self.vcs.sandbox_tip(&workspace).map_err(contract_error)?;
             let old = if saved == ours && !open.conflict.is_empty() {
                 Revision::new(open.conflict.clone())
             } else {
