@@ -923,8 +923,9 @@ impl Vcs for GitVcs {
         let slug = sandbox_slug(&branch_name).to_string();
         let path = reconcile::worktree_path(&self.reconcile_root(), &self.project_slug()?, &slug);
         let branch = self.tip(workspace)?;
+        let sandbox = self.sandbox_tip(workspace)?;
         let temp = format!("litterbox-reconcile/{slug}");
-        reconcile::finish(&repo, &path, &branch_name, &branch, &temp)
+        reconcile::finish(&repo, &path, &branch_name, &branch, &sandbox, &temp)
     }
 
     fn discard_stage(&self, workspace: &Workspace) -> Result<(), VcsError> {

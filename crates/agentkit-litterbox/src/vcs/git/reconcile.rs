@@ -426,6 +426,7 @@ pub(crate) fn finish(
     path: &Path,
     branch: &str,
     branch_tip: &Revision,
+    sandbox_tip: &Revision,
     temp_branch: &str,
 ) -> Result<Finished, VcsError> {
     if !path.is_dir() {
@@ -481,10 +482,12 @@ pub(crate) fn finish(
         });
     }
     let second_parent = git(path, &["rev-parse", "HEAD^2"])?;
-    if !second_parent.status.success() {
+    if !second_parent.status.success() || text(&second_parent) != sandbox_tip.as_str() {
         return Err(VcsError::Backend {
             operation: "finish the merge".to_string(),
-            message: "the staged commit does not contain the sandbox revision".to_string(),
+            message: format!(
+                "the staged commit's second parent is not the sandbox revision {sandbox_tip}"
+            ),
         });
     }
 
