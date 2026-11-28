@@ -11,36 +11,37 @@ use super::refs;
 /// The checkout's index and files would otherwise disagree with its HEAD.
 pub(super) fn preflight(repo: &Repository, branch: &str) -> Result<(), SandboxError> {
     let reference = refs::branch(branch);
-    let mut checked_out: Vec<std::path::PathBuf> = Vec::new();
-
-    if !repo.is_bare()
-        && repo
-            .head()
-            .ok()
-            .and_then(|head| head.shorthand().ok().map(|name| name == branch))
-            .unwrap_or(false)
-        && let Some(workdir) = repo.workdir()
-    {
-        checked_out.push(workdir.to_path_buf());
+    // Enumerate every checkout. `repo.path()` from a linked worktree names its
+    // private administrative directory, so inspecting it would miss sibling
+    // checkouts and the primary one.
+    let output = std::process::Command::new("git")
+        .arg("--git-dir")
+        .arg(repo.path())
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .output()
+        .map_err(SandboxError::Io)?;
+    if !output.status.success() {
+        return Err(SandboxError::Vcs {
+            message: format!(
+                "git worktree list failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        });
     }
 
-    if let Ok(names) = repo.worktrees() {
-        for name in names.iter() {
-            let Ok(Some(name)) = name else {
-                continue;
-            };
-            let admin = repo.path().join("worktrees").join(name);
-            let Ok(head) = std::fs::read_to_string(admin.join("HEAD")) else {
-                continue;
-            };
-            if head.trim() == format!("ref: {reference}") {
-                let path = std::fs::read_to_string(admin.join("gitdir"))
-                    .ok()
-                    .map(|gitdir| std::path::PathBuf::from(gitdir.trim()))
-                    .and_then(|gitdir| gitdir.parent().map(std::path::Path::to_path_buf))
-                    .unwrap_or_else(|| admin.clone());
-                checked_out.push(path);
-            }
+    let mut current: Option<std::path::PathBuf> = None;
+    let mut checked_out: Vec<std::path::PathBuf> = Vec::new();
+    for field in output.stdout.split(|byte| *byte == 0) {
+        if field.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(field);
+        if let Some(path) = text.strip_prefix("worktree ") {
+            current = Some(std::path::PathBuf::from(path));
+        } else if text.strip_prefix("branch ") == Some(reference.as_str())
+            && let Some(path) = &current
+        {
+            checked_out.push(path.clone());
         }
     }
 

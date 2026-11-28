@@ -109,6 +109,15 @@ fn a_branch_checked_out_in_a_worktree_refuses_restore() {
         message.contains(worktree.to_str().expect("utf8")),
         "the refusal names the worktree: {message}"
     );
+
+    let from_linked = GitVcs::open(&worktree).expect("vcs from the linked worktree");
+    let error = from_linked
+        .restore_preflight(&workspace, &target)
+        .expect_err("the sibling checkout is still found");
+    assert!(
+        error.to_string().contains("checked out"),
+        "{error}"
+    );
 }
 
 #[test]
