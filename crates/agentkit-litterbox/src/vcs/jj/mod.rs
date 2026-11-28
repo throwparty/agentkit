@@ -298,7 +298,11 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), Error> {
             let path = entry.path();
             let child = rel.join(&name);
             let metadata = std::fs::symlink_metadata(&path).map_err(Error::Io)?;
-            if metadata.is_dir() {
+            if metadata.file_type().is_symlink() {
+                if !keep.contains(&child) {
+                    std::fs::remove_file(&path).map_err(Error::Io)?;
+                }
+            } else if metadata.is_dir() {
                 prune(&path, &child, keep)?;
                 if std::fs::read_dir(&path)
                     .map(|mut entries| entries.next().is_none())
@@ -312,6 +316,30 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), Error> {
         }
         Ok(())
     }
+    fn remove_entry(path: &Path) -> Result<(), Error> {
+        let metadata = std::fs::symlink_metadata(path).map_err(Error::Io)?;
+        if metadata.is_dir() && !metadata.file_type().is_symlink() {
+            std::fs::remove_dir_all(path).map_err(Error::Io)
+        } else {
+            std::fs::remove_file(path).map_err(Error::Io)
+        }
+    }
+    fn ensure_directory(path: &Path) -> Result<(), Error> {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
+            Ok(_) => {
+                remove_entry(path)?;
+                std::fs::create_dir(path).map_err(Error::Io)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(parent) = path.parent() {
+                    ensure_directory(parent)?;
+                }
+                std::fs::create_dir(path).map_err(Error::Io)
+            }
+            Err(error) => Err(Error::Io(error)),
+        }
+    }
 
     let mut files = Vec::new();
     walk(from, Path::new(""), &mut files)?;
@@ -320,15 +348,18 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), Error> {
     for (source, rel) in &files {
         let target = to.join(rel);
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(Error::Io)?;
+            ensure_directory(parent)?;
         }
         let metadata = std::fs::symlink_metadata(source).map_err(Error::Io)?;
+        // Replace whatever the destination holds. A pre-existing link would
+        // otherwise be followed by `std::fs::copy`, writing through it to its
+        // host target.
+        if std::fs::symlink_metadata(&target).is_ok() {
+            remove_entry(&target)?;
+        }
         if metadata.file_type().is_symlink() {
             // A sandbox-controlled link is copied as a link. Never follow it:
             // its target may point anywhere on the host.
-            if std::fs::symlink_metadata(&target).is_ok() {
-                std::fs::remove_file(&target).map_err(Error::Io)?;
-            }
             let link = std::fs::read_link(source).map_err(Error::Io)?;
             std::os::unix::fs::symlink(link, &target).map_err(Error::Io)?;
         } else {
@@ -1545,6 +1576,60 @@ mod tests {
         assert_eq!(
             observed, base_tree,
             "a tracked path matched by .gitignore stays in the tree"
+        );
+    }
+
+    #[test]
+    fn copying_replaces_destination_symlinks_without_following_them() {
+        let from = TempDir::new().expect("from");
+        let to = TempDir::new().expect("to");
+        let outside = TempDir::new().expect("outside");
+        std::fs::create_dir_all(from.path().join("sub")).expect("from sub");
+        std::fs::write(from.path().join("file.txt"), "new").expect("from file");
+        std::fs::write(from.path().join("sub").join("file.txt"), "nested").expect("from nested");
+        std::fs::write(to.path().join("host.txt"), "host").expect("host");
+        std::fs::write(outside.path().join("host.txt"), "outside").expect("outside host");
+        std::os::unix::fs::symlink(to.path().join("host.txt"), to.path().join("file.txt"))
+            .expect("file link");
+        std::os::unix::fs::symlink(outside.path(), to.path().join("sub")).expect("dir link");
+
+        super::copy_tree(from.path(), to.path()).expect("copy");
+
+        assert_eq!(
+            std::fs::read_to_string(to.path().join("host.txt")).expect("host"),
+            "host",
+            "the link target was not written through"
+        );
+        assert_eq!(
+            std::fs::read_to_string(to.path().join("file.txt")).expect("file"),
+            "new"
+        );
+        assert!(
+            !std::fs::symlink_metadata(to.path().join("file.txt"))
+                .expect("metadata")
+                .file_type()
+                .is_symlink(),
+            "the destination link was replaced"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.path().join("host.txt")).expect("outside"),
+            "outside",
+            "a linked destination parent did not redirect the copy"
+        );
+        assert!(
+            !outside.path().join("file.txt").exists(),
+            "the copy did not escape through the linked parent"
+        );
+        assert!(
+            !std::fs::symlink_metadata(to.path().join("sub"))
+                .expect("metadata")
+                .file_type()
+                .is_symlink(),
+            "the parent link was replaced with a directory"
+        );
+        assert_eq!(
+            std::fs::read_to_string(to.path().join("sub").join("file.txt")).expect("nested"),
+            "nested"
         );
     }
 
