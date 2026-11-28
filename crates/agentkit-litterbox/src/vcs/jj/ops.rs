@@ -60,6 +60,16 @@ pub fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
     Ok(text(&output))
 }
 
+/// Run a git command and return its stdout bytes unchanged.
+///
+/// Diff and listing commands use NUL-delimited output so exotic path bytes
+/// survive; converting through a `String` would quote or replace them.
+pub fn git_raw(cwd: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let output = run("git", cwd, args)?;
+    checked(&format!("git {}", args.join(" ")), &output)?;
+    Ok(output.stdout)
+}
+
 /// Move a ref only if it still points at `expected`.
 pub fn git_update_ref(
     cwd: &Path,

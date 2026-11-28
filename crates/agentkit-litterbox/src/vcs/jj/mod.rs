@@ -170,6 +170,17 @@ fn path_has(root: &Path, tree: &str, path: &Path) -> bool {
     })
 }
 
+/// Paths from a NUL-delimited `git diff --name-only -z` result.
+fn raw_paths(bytes: &[u8]) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+
+    bytes
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(std::ffi::OsString::from_vec(path.to_vec())))
+        .collect()
+}
+
 /// Selects every path in the full-content pass.
 struct SelectAll;
 
@@ -651,39 +662,33 @@ impl Vcs for JjVcs {
     }
 
     fn deleted_paths(&self, from: &TreeId, to: &TreeId) -> Result<Vec<PathBuf>, Error> {
-        let output = ops::git(
+        let output = ops::git_raw(
             &self.root,
             &[
                 "diff",
                 "--name-only",
+                "-z",
                 "--diff-filter=D",
                 from.as_str(),
                 to.as_str(),
             ],
         )?;
-        Ok(output
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(PathBuf::from)
-            .collect())
+        Ok(raw_paths(&output))
     }
 
     fn changed_paths(&self, from: &TreeId, to: &TreeId) -> Result<Vec<PathBuf>, Error> {
-        let output = ops::git(
+        let output = ops::git_raw(
             &self.root,
             &[
                 "diff",
                 "--name-only",
+                "-z",
                 "--diff-filter=DM",
                 from.as_str(),
                 to.as_str(),
             ],
         )?;
-        Ok(output
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(PathBuf::from)
-            .collect())
+        Ok(raw_paths(&output))
     }
 
     fn sandbox_tip(&self, workspace: &Workspace) -> Result<Revision, Error> {
@@ -1710,5 +1715,13 @@ mod tests {
 
         vcs.prune().expect("prune");
         assert!(!vcs.root.join(".jj").exists(), "the clone is released");
+    }
+
+    #[test]
+    fn raw_paths_preserve_exotic_bytes() {
+        let paths = super::raw_paths(b"a\tb.txt\0c\n.txt\0");
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], Path::new("a\tb.txt"));
+        assert_eq!(paths[1], Path::new("c\n.txt"));
     }
 }
