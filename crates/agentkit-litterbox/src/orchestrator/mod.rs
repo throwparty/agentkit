@@ -13,6 +13,7 @@ pub mod reconcile;
 pub mod record;
 pub mod report;
 pub(crate) mod resolve;
+mod restore;
 pub mod service;
 pub mod source;
 mod staging;
