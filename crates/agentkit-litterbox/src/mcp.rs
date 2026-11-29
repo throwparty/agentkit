@@ -176,7 +176,9 @@ impl SandboxServer {
     /// configured tool without recomposing.
     fn project_for(&self, sandbox: &str) -> Result<Project<'_>, McpError> {
         let startup = self.startup()?;
-        match crate::orchestrator::recorded_tool(&startup.config, sandbox) {
+        match crate::orchestrator::recorded_tool(&startup.config, sandbox)
+            .map_err(|error| map_contract(error.into()))?
+        {
             Some(recorded) if recorded.tool != startup.project.tool() => {
                 let project = crate::compose::open_recorded(startup.config.clone(), recorded)
                     .map_err(|error| map_contract(error.into()))?;

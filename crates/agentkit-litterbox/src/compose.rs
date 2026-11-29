@@ -24,7 +24,7 @@ pub fn open(config: Config) -> Result<Sandboxes, SandboxError> {
 /// names, whatever the workspace selects; the selector still covers a name
 /// with no record.
 pub fn open_for(config: Config, name: &str) -> Result<Sandboxes, SandboxError> {
-    let recorded = crate::orchestrator::recorded_tool(&config, name);
+    let recorded = crate::orchestrator::recorded_tool(&config, name)?;
     open_selected(config, recorded, Some(name))
 }
 /// Build the orchestrator over an existing project store.
@@ -39,7 +39,7 @@ pub fn open_existing(config: Config) -> Result<Sandboxes, SandboxError> {
 
 /// Build the orchestrator over an existing store, for a named sandbox.
 pub fn open_existing_for(config: Config, name: &str) -> Result<Sandboxes, SandboxError> {
-    let recorded = crate::orchestrator::recorded_tool(&config, name);
+    let recorded = crate::orchestrator::recorded_tool(&config, name)?;
     open_existing_selected(config, recorded, Some(name))
 }
 
@@ -522,7 +522,8 @@ mod tests {
         )
         .expect("store");
         let mut config = selected_config("git");
-        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
+        let recorded =
+            crate::orchestrator::recorded_tool_in(records.path(), "demo").expect("record lookup");
 
         assert_eq!(
             recorded.as_ref().map(|recorded| recorded.tool.as_str()),
@@ -546,7 +547,8 @@ mod tests {
             .expect("store");
         let mut config = selected_config("jj");
 
-        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
+        let recorded =
+            crate::orchestrator::recorded_tool_in(records.path(), "demo").expect("record lookup");
         assert_eq!(
             super::tool_for(&mut config, recorded.as_ref(), Some("demo")).expect("tool"),
             "git",
@@ -577,7 +579,8 @@ mod tests {
         let records = TempDir::new().expect("records");
         let mut config = selected_config("jj");
 
-        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "absent");
+        let recorded =
+            crate::orchestrator::recorded_tool_in(records.path(), "absent").expect("record lookup");
         assert_eq!(recorded, None);
         assert_eq!(
             super::tool_for(&mut config, recorded.as_ref(), Some("absent")).expect("tool"),
@@ -596,7 +599,8 @@ mod tests {
         .expect("store");
         let mut config = selected_config("git");
 
-        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
+        let recorded =
+            crate::orchestrator::recorded_tool_in(records.path(), "demo").expect("record lookup");
         let error = super::tool_for(&mut config, recorded.as_ref(), Some("demo"))
             .expect_err("no backend for hg");
         let message = error.to_string();
