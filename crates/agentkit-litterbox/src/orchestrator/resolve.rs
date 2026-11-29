@@ -2,9 +2,9 @@
 //!
 //! Begin opens a resolution and writes the conflicted revision into the
 //! workspace, finish asks the backend whether the conflict is gone and performs
-//! the host write, and abandon writes the merge again. The revision under
-//! resolution is read from the working copy on every operation, never stored,
-//! because resolving rewrites it.
+//! the host write, and abandon restores the pre-resolution tree. The working
+//! copy supplies the revision while the agent edits. Finishing stores the clean
+//! revision so retries do not depend on a moving working copy.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -136,6 +136,11 @@ impl<'a> Resolver<'a> {
     pub(crate) async fn begin(&self) -> Result<Resolved, Error> {
         if let Some(open) = self.resolution.lock().ok().and_then(|open| open.clone()) {
             if open.phase == ResolutionPhase::Publishing {
+                require_cas_facts(
+                    &open,
+                    &self.stored.sandbox.name,
+                    "retry conflict publication",
+                )?;
                 return self.retry_publication(open).await;
             }
             return Err(Error::failed(format!(
@@ -239,6 +244,7 @@ impl<'a> Resolver<'a> {
     pub(crate) fn finish(&self) -> Result<Resolved, Error> {
         let open = self.open()?;
         refuse_while_publishing(Some(&open), "finish a resolution")?;
+        require_cas_facts(&open, &self.stored.sandbox.name, "finish the resolution")?;
         let workspace = self.workspace();
         let (revision, conflicts) = match open.phase {
             ResolutionPhase::Resolving => {
@@ -288,11 +294,7 @@ impl<'a> Resolver<'a> {
             ResolutionPhase::Publishing => unreachable!("publication was refused above"),
         };
 
-        let theirs = if open.theirs.is_empty() {
-            self.vcs.tip(&workspace).map_err(contract_error)?
-        } else {
-            Revision::new(open.theirs.clone())
-        };
+        let theirs = Revision::new(open.theirs.clone());
         let resolved = self
             .vcs
             .tree(&revision)
@@ -366,6 +368,7 @@ impl<'a> Resolver<'a> {
     /// before the resolution began.
     pub(crate) async fn abandon(&self) -> Result<Resolved, Error> {
         let open = self.open()?;
+        require_cas_facts(&open, &self.stored.sandbox.name, "abandon the resolution")?;
         let workspace = self.workspace();
         let ours = Revision::new(open.ours.clone());
         // Read the saved tip before `resolve_abandon` resets it to `ours`:
@@ -384,7 +387,7 @@ impl<'a> Resolver<'a> {
             // The sandbox holds the conflict tree unless a later snapshot
             // moved the saved baseline. Deletions are relative to the content
             // the sandbox actually has, not to `ours`.
-            let old = if saved == ours && !open.conflict.is_empty() {
+            let old = if saved == ours {
                 Revision::new(open.conflict.clone())
             } else {
                 saved
@@ -399,6 +402,34 @@ impl<'a> Resolver<'a> {
             dropped_from_theirs: Vec::new(),
         })
     }
+}
+
+/// Refuse records that would require a live tip to replace a durable CAS fact.
+pub(crate) fn require_cas_facts(
+    open: &StoredResolution,
+    sandbox: &str,
+    operation: &str,
+) -> Result<(), Error> {
+    let mut missing = Vec::new();
+    if open.conflict.is_empty() {
+        missing.push("conflict");
+    }
+    if open.theirs.is_empty() {
+        missing.push("theirs");
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    Err(Error::Denied {
+        operation: operation.to_string(),
+        reason: format!(
+            "the resolution record for '{sandbox}' lacks the recorded {} field(s); {operation} \
+             would require an unsafe live-tip fallback. Run `litterbox restore {sandbox} <step> \
+             --discard-resolution --discard-work`, then run `sandbox-reconcile begin` again",
+            missing.join(" and ")
+        ),
+    })
 }
 
 fn finish_retry(step: &str, error: Error) -> Error {

@@ -18,7 +18,9 @@ pub use crate::orchestrator::record::{
 };
 pub use crate::orchestrator::report::Report;
 use crate::orchestrator::report::{finalize_report, source_state};
-use crate::orchestrator::resolve::{Resolved, Resolver, refuse_while_publishing};
+use crate::orchestrator::resolve::{
+    Resolved, Resolver, refuse_while_publishing, require_cas_facts,
+};
 use crate::orchestrator::restore::Restorer;
 use crate::orchestrator::source::Action;
 use crate::provision::StepOutcome;
@@ -2098,12 +2100,11 @@ impl Sandboxes {
         // The live tip is a single-parent child once the agent's first edit is
         // snapshotted. The sides belong to the merge `begin` wrote, which the
         // record keeps.
-        let revision = match stored
-            .resolution
-            .as_ref()
-            .filter(|open| !open.conflict.is_empty())
-        {
-            Some(open) => Revision::new(open.conflict.clone()),
+        let revision = match stored.resolution.as_ref() {
+            Some(open) => {
+                require_cas_facts(open, name, "read a conflict side")?;
+                Revision::new(open.conflict.clone())
+            }
             None => self
                 .vcs
                 .working_copy_tip(&workspace)
@@ -2931,6 +2932,155 @@ mod seam_tests {
             .await
             .expect_err("no base");
         assert!(error.to_string().contains("no base side"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_conflict_side_is_content_not_an_absent_revision() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(TestVcs::new().with_empty_blob("ours-tree", "file.txt"));
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs);
+        sandboxes.create("demo").await.expect("create");
+        let mut stored = current_record(records.path(), "demo");
+        stored.resolution = Some(metadata_store::StoredResolution {
+            phase: metadata_store::ResolutionPhase::Resolving,
+            resolved: None,
+            synced: "base".to_string(),
+            ours: "ours".to_string(),
+            conflict: "conflict".to_string(),
+            theirs: "theirs".to_string(),
+        });
+        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
+
+        let content = sandboxes
+            .read_side("demo", "file.txt", "ours")
+            .await
+            .expect("an empty side is readable");
+        assert!(content.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_legacy_resolution_refuses_fallbacks_and_restore_allows_a_fresh_begin() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("branch")
+                .with_conflicts_for("resolution-revision", &["file.txt"])
+                .with_history(vec![
+                    HistoryStep {
+                        revision: Revision::new("branch"),
+                        time: 2,
+                        description: "current".to_string(),
+                        synced: false,
+                    },
+                    HistoryStep {
+                        revision: Revision::new("target"),
+                        time: 1,
+                        description: "older".to_string(),
+                        synced: false,
+                    },
+                ]),
+        );
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs.clone());
+        sandboxes.create("demo").await.expect("create");
+        let mut stored = current_record(records.path(), "demo");
+        stored.resolution = Some(metadata_store::StoredResolution {
+            phase: metadata_store::ResolutionPhase::Resolving,
+            resolved: None,
+            synced: "base".to_string(),
+            ours: "ours".to_string(),
+            conflict: String::new(),
+            theirs: String::new(),
+        });
+        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
+
+        // Write the actual legacy shape: the fields are absent, not empty
+        // strings emitted by the current serializer.
+        let path = records.path().join("demo.toml");
+        let mut value: toml::Value =
+            toml::from_str(&std::fs::read_to_string(&path).expect("record")).expect("TOML");
+        let resolution = value
+            .get_mut("resolution")
+            .and_then(toml::Value::as_table_mut)
+            .expect("resolution table");
+        for field in ["phase", "resolved", "conflict", "theirs"] {
+            resolution.remove(field);
+        }
+        std::fs::write(&path, toml::to_string(&value).expect("TOML")).expect("legacy record");
+        let before = std::fs::read_to_string(&path).expect("record");
+        vcs.calls().clear();
+
+        let errors = [
+            sandboxes
+                .finish_resolution("demo")
+                .await
+                .expect_err("finish refuses"),
+            sandboxes
+                .read_side("demo", "file.txt", "base")
+                .await
+                .expect_err("base read refuses"),
+            sandboxes
+                .read_side("demo", "file.txt", "ours")
+                .await
+                .expect_err("ours read refuses"),
+            sandboxes
+                .read_side("demo", "file.txt", "theirs")
+                .await
+                .expect_err("theirs read refuses"),
+            sandboxes
+                .abandon_resolution("demo")
+                .await
+                .expect_err("abandon refuses"),
+        ];
+        for error in errors {
+            let message = error.to_string();
+            assert!(message.contains("litterbox restore demo"), "{message}");
+            assert!(message.contains("--discard-resolution"), "{message}");
+            assert!(message.contains("--discard-work"), "{message}");
+            assert!(message.contains("sandbox-reconcile begin"), "{message}");
+            assert!(
+                !message.contains("`sandbox-reconcile abandon`"),
+                "{message}"
+            );
+        }
+        assert!(vcs.advanced().is_empty(), "finish wrote no shared ref");
+        assert!(vcs.sandbox_set().is_empty(), "finish wrote no sandbox ref");
+        assert!(vcs.synced_set().is_empty(), "finish wrote no synced ref");
+        assert!(vcs.restored().is_empty(), "abandon wrote no refs");
+        assert!(
+            !vcs.calls()
+                .entries()
+                .iter()
+                .any(|call| call == "working-copy-tip"),
+            "read_side did not fall back to the live working copy"
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("record"), before);
+
+        sandboxes
+            .restore(
+                "demo",
+                "2",
+                RestoreFlags {
+                    discard_work: true,
+                    discard_resolution: true,
+                },
+            )
+            .await
+            .expect("explicit restore is the migration escape");
+        assert!(current_record(records.path(), "demo").resolution.is_none());
+
+        sandboxes
+            .begin_resolution("demo")
+            .await
+            .expect("a fresh begin works after restore");
+        let open = current_record(records.path(), "demo")
+            .resolution
+            .expect("fresh resolution");
+        assert!(!open.conflict.is_empty());
+        assert!(!open.theirs.is_empty());
     }
 
     #[tokio::test]
