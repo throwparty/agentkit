@@ -18,7 +18,7 @@ pub use crate::orchestrator::record::{
 };
 pub use crate::orchestrator::report::Report;
 use crate::orchestrator::report::{finalize_report, source_state};
-use crate::orchestrator::resolve::{Resolved, Resolver};
+use crate::orchestrator::resolve::{Resolved, Resolver, refuse_while_publishing};
 use crate::orchestrator::restore::Restorer;
 use crate::orchestrator::source::Action;
 use crate::provision::StepOutcome;
@@ -922,6 +922,7 @@ impl Sandboxes {
     ) -> Result<Performed<Execution>, Error> {
         let name = self.valid_name(name)?;
         let _lock = self.acquire_lock(&name, "exec").await?;
+        refuse_while_publishing(self.stored(&name)?.resolution.as_ref(), "run a command")?;
         let recovery = self.ensure_live_locked(&name, PausedPolicy::Refuse).await?;
         let stored = self.stored(&name)?;
         let selected = self.select_for(&stored.sandbox, "run a command").await?;
@@ -1981,6 +1982,10 @@ impl Sandboxes {
     /// Finish a resolution, failing while the working copy still conflicts.
     pub(crate) async fn finish_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
         let _lock = self.acquire_lock(name, "resolve-finish").await?;
+        refuse_while_publishing(
+            self.stored(name)?.resolution.as_ref(),
+            "finish a resolution",
+        )?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2216,6 +2221,10 @@ impl Sandboxes {
     /// Download the workspace and commit it to the sandbox's snapshot branch.
     pub async fn snapshot(&self, name: &str, message: &str) -> Result<Performed<()>, Error> {
         let _lock = self.acquire_lock(name, "snapshot").await?;
+        refuse_while_publishing(
+            self.stored(name)?.resolution.as_ref(),
+            "snapshot the workspace",
+        )?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -4497,6 +4506,7 @@ mod seam_tests {
         sandboxes.create("demo").await.expect("create");
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
+            phase: metadata_store::ResolutionPhase::Resolving,
             synced: "synced".to_string(),
             ours: "ours".to_string(),
             conflict: "resolution-revision".to_string(),
@@ -4533,6 +4543,7 @@ mod seam_tests {
         sandboxes.create("demo").await.expect("create");
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
+            phase: metadata_store::ResolutionPhase::Resolving,
             synced: "base".to_string(),
             ours: "ours".to_string(),
             conflict: "conflict-revision".to_string(),
@@ -4573,6 +4584,98 @@ mod seam_tests {
     }
 
     #[tokio::test]
+    async fn publishing_blocks_workspace_work_but_allows_restore_and_delete() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(TestVcs::new().with_history(vec![
+            HistoryStep {
+                revision: Revision::new("branch"),
+                time: 2,
+                description: "current".to_string(),
+                synced: false,
+            },
+            HistoryStep {
+                revision: Revision::new("target"),
+                time: 1,
+                description: "older".to_string(),
+                synced: false,
+            },
+        ]));
+        let sandboxes = orchestrator_vcs(records.path(), backend.clone(), vcs.clone());
+        sandboxes.create("demo").await.expect("create");
+        let mut stored = current_record(records.path(), "demo");
+        stored.resolution = Some(metadata_store::StoredResolution {
+            phase: metadata_store::ResolutionPhase::Publishing,
+            synced: "base".to_string(),
+            ours: "ours".to_string(),
+            conflict: "conflict".to_string(),
+            theirs: "branch".to_string(),
+        });
+        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
+        backend.calls().clear();
+
+        for error in [
+            sandboxes
+                .exec("demo", &["true".to_string()])
+                .await
+                .expect_err("exec is blocked"),
+            sandboxes
+                .snapshot("demo", "snapshot")
+                .await
+                .expect_err("snapshot is blocked"),
+            sandboxes
+                .finish_resolution("demo")
+                .await
+                .expect_err("finish is blocked"),
+        ] {
+            assert!(
+                error.to_string().contains("publication is incomplete"),
+                "{error}"
+            );
+        }
+        assert!(
+            !backend
+                .calls()
+                .entries()
+                .iter()
+                .any(|call| call.starts_with("exec:demo:start")),
+            "no ordinary command runs"
+        );
+
+        sandboxes
+            .restore(
+                "demo",
+                "2",
+                RestoreFlags {
+                    discard_work: true,
+                    discard_resolution: true,
+                },
+            )
+            .await
+            .expect("explicit restore is a recovery exit");
+        assert!(current_record(records.path(), "demo").resolution.is_none());
+
+        let mut stored = current_record(records.path(), "demo");
+        stored.resolution = Some(metadata_store::StoredResolution {
+            phase: metadata_store::ResolutionPhase::Publishing,
+            synced: "base".to_string(),
+            ours: "ours".to_string(),
+            conflict: "conflict".to_string(),
+            theirs: "branch".to_string(),
+        });
+        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
+        sandboxes
+            .delete("demo", DeleteGuards::ALL)
+            .await
+            .expect("delete is a recovery exit");
+        assert!(
+            metadata_store::load_sandbox_at(records.path(), "demo")
+                .expect("load")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn list_carries_the_source_state_from_the_record() {
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
@@ -4581,6 +4684,7 @@ mod seam_tests {
         sandboxes.create("demo").await.expect("create");
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
+            phase: metadata_store::ResolutionPhase::Resolving,
             synced: "base".to_string(),
             ours: "ours".to_string(),
             conflict: "conflict".to_string(),

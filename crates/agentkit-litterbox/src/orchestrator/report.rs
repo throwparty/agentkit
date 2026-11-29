@@ -89,6 +89,7 @@ mod tests {
 
     fn resolution() -> StoredResolution {
         StoredResolution {
+            phase: crate::metadata_store::ResolutionPhase::Resolving,
             synced: "base".to_string(),
             ours: "ours".to_string(),
             conflict: "conflict".to_string(),

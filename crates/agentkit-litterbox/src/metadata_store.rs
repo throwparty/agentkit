@@ -23,12 +23,27 @@ pub struct StoredMerge {
     pub theirs: String,
 }
 
+/// The durable step a resolution has reached.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ResolutionPhase {
+    /// The conflict revision still has to be published to the workspace.
+    Publishing,
+    /// The workspace holds the conflict and the agent can resolve it.
+    #[default]
+    Resolving,
+}
+
 /// A resolution the agent is working on in the sandbox.
 ///
-/// Only the revision both sides agreed on is kept. The revision under
-/// resolution is read from the working copy, because resolving rewrites it.
+/// The revision under resolution is read from the working copy while the agent
+/// edits it, because resolving rewrites it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct StoredResolution {
+    /// The durable step this resolution has reached. Records written before
+    /// phases existed were already published, so an absent phase is resolving.
+    #[serde(default)]
+    pub phase: ResolutionPhase,
     /// The revision both sides last agreed on when resolution began.
     pub synced: String,
     /// The sandbox branch tip when resolution began.

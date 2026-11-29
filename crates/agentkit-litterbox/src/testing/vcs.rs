@@ -483,6 +483,8 @@ impl Vcs for TestVcs {
         revision: &Revision,
         _into: &Path,
     ) -> Result<(), Error> {
+        self.calls
+            .record(format!("materialise:{}", revision.as_str()));
         self.state().materialised.push((
             workspace.branch().as_str().to_string(),
             revision.as_str().to_string(),
@@ -582,6 +584,7 @@ impl Vcs for TestVcs {
 
     fn resolve_begin(&self, _workspace: &Workspace) -> Result<Begun, Error> {
         let revision = self.state().resolution.clone();
+        self.calls.record(format!("resolve-begin:{revision}"));
         self.state().sandbox_tip = revision.clone();
         Ok(Begun {
             revision: Revision::new(revision),

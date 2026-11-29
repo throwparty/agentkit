@@ -21,6 +21,15 @@ use crate::sandbox::report::{EgressPosture, Fallback, Readiness, State};
 pub mod vcs;
 pub use vcs::TestVcs;
 
+/// Whether an injected failure happens before or after an operation's effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultPoint {
+    /// Fail before changing anything.
+    Before,
+    /// Apply the operation's effects, then fail.
+    After,
+}
+
 /// A call sequence shared by test doubles.
 #[derive(Clone, Default)]
 pub struct CallLog {
@@ -170,6 +179,7 @@ pub struct TestBackend {
     calls: CallLog,
     create_gate: Option<Gate>,
     exec_gate: Option<Gate>,
+    upload_faults: Mutex<Vec<FaultPoint>>,
 }
 
 impl Default for TestBackend {
@@ -198,6 +208,7 @@ impl TestBackend {
             calls: CallLog::default(),
             create_gate: None,
             exec_gate: None,
+            upload_faults: Mutex::new(Vec::new()),
         }
     }
 
@@ -298,6 +309,14 @@ impl TestBackend {
         gate
     }
 
+    /// Fail the next upload at the requested side of its file changes.
+    pub fn fail_next_upload(&self, point: FaultPoint) {
+        self.upload_faults
+            .lock()
+            .expect("test backend lock")
+            .push(point);
+    }
+
     /// The create requests this backend has seen, in order.
     pub fn requests(&self) -> Vec<CreateRequest> {
         self.requests.lock().expect("test backend lock").clone()
@@ -323,6 +342,15 @@ impl TestBackend {
             .expect("test backend lock")
             .get(name)
             .cloned()
+    }
+
+    fn take_upload_fault(&self, point: FaultPoint) -> Result<(), Error> {
+        let mut faults = self.upload_faults.lock().expect("test backend lock");
+        if let Some(index) = faults.iter().position(|candidate| *candidate == point) {
+            faults.remove(index);
+            return Err(Error::failed(format!("injected {point:?} upload fault")));
+        }
+        Ok(())
     }
 
     fn environment_for(&self, sandbox: &SandboxRecord) -> Result<BTreeMap<String, String>, Error> {
@@ -508,42 +536,49 @@ impl Backend for TestBackend {
 
     fn upload<'a>(
         &'a self,
-        _sandbox: &'a SandboxRecord,
+        sandbox: &'a SandboxRecord,
         source: &'a std::path::Path,
         destination: &'a str,
     ) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
-            if !destination.starts_with(&self.workspace) {
-                return Err(Error::Denied {
-                    operation: format!("upload to {destination}"),
-                    reason: "outside the sandbox workspace".to_string(),
-                });
-            }
-            let mut files = self
-                .files
-                .lock()
-                .map_err(|_| Error::failed("test backend lock poisoned"))?;
-
-            if source.is_dir() {
-                let mut collected = Vec::new();
-                collect_files(source, source, &mut collected)
-                    .map_err(|error| Error::failed(format!("could not read the tree: {error}")))?;
-                for (relative, bytes) in collected {
-                    files.insert(
-                        format!("{destination}/{}", relative.to_string_lossy()),
-                        bytes,
-                    );
+            self.calls.record(format!("upload:{}", sandbox.name));
+            self.take_upload_fault(FaultPoint::Before)?;
+            (|| -> Result<(), Error> {
+                if !destination.starts_with(&self.workspace) {
+                    return Err(Error::Denied {
+                        operation: format!("upload to {destination}"),
+                        reason: "outside the sandbox workspace".to_string(),
+                    });
                 }
-                return Ok(());
-            }
+                let mut files = self
+                    .files
+                    .lock()
+                    .map_err(|_| Error::failed("test backend lock poisoned"))?;
 
-            let name = source
-                .file_name()
-                .ok_or_else(|| Error::failed("the upload path has no file name"))?;
-            let bytes = std::fs::read(source)
-                .map_err(|error| Error::failed(format!("could not read the fixture: {error}")))?;
-            files.insert(format!("{destination}/{}", name.to_string_lossy()), bytes);
-            Ok(())
+                if source.is_dir() {
+                    let mut collected = Vec::new();
+                    collect_files(source, source, &mut collected).map_err(|error| {
+                        Error::failed(format!("could not read the tree: {error}"))
+                    })?;
+                    for (relative, bytes) in collected {
+                        files.insert(
+                            format!("{destination}/{}", relative.to_string_lossy()),
+                            bytes,
+                        );
+                    }
+                    return Ok(());
+                }
+
+                let name = source
+                    .file_name()
+                    .ok_or_else(|| Error::failed("the upload path has no file name"))?;
+                let bytes = std::fs::read(source).map_err(|error| {
+                    Error::failed(format!("could not read the fixture: {error}"))
+                })?;
+                files.insert(format!("{destination}/{}", name.to_string_lossy()), bytes);
+                Ok(())
+            })()?;
+            self.take_upload_fault(FaultPoint::After)
         })
     }
 
