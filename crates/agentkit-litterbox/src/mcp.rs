@@ -186,11 +186,6 @@ impl SandboxServer {
         Ok(self.startup.get().expect("just set"))
     }
 
-    /// The project, built once for the life of the server.
-    fn project(&self) -> Result<&Sandboxes, McpError> {
-        Ok(&self.startup()?.project)
-    }
-
     /// The orchestrator for a named sandbox.
     ///
     /// Its record selects the backend; the startup project serves the
@@ -217,7 +212,7 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<SandboxCreateArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.name)?;
         let performed = project.create(&args.name).await.map_err(map_contract)?;
         let mut block = performed.block();
         let record = performed.value;
@@ -1285,7 +1280,7 @@ fn parse_grep_output(output: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use crate::config::{Config, ProjectConfig};
     use crate::domain::ScmMode;
     use crate::orchestrator::Performed;
     use crate::sandbox::selected::Selected;
@@ -1420,21 +1415,45 @@ mod tests {
         assert_eq!(error.code, McpError::internal_error("x", None).code);
     }
 
+    fn create_test_config(tool: &str) -> Config {
+        Config {
+            vcs_tool: Some(tool.to_string()),
+            project: ProjectConfig {
+                slug: Some("project".to_string()),
+                backends: Some(vec!["test".to_string()]),
+            },
+            ..Config::default()
+        }
+    }
+
     fn test_project(config: Config, source: RecordedSource) -> Sandboxes {
+        test_project_at(
+            config,
+            source,
+            PathBuf::from("unused-records"),
+            Arc::new(TestBackend::new()),
+        )
+    }
+
+    fn test_project_at(
+        config: Config,
+        source: RecordedSource,
+        records: PathBuf,
+        backend: Arc<TestBackend>,
+    ) -> Sandboxes {
         let remote = !matches!(
             &source,
             RecordedSource::Git {
                 mode: ScmMode::Direct
             }
         );
-        let backend = Arc::new(TestBackend::new());
         let selected = Selected::new("test", backend.clone()).with_lifecycle(backend);
         Sandboxes::for_test(
             config,
             Arc::new(TestVcs::new()),
             remote,
             "project".to_string(),
-            PathBuf::from("unused-records"),
+            records,
             selected,
         )
         .with_source(source)
@@ -1467,12 +1486,24 @@ mod tests {
             ..Config::default()
         };
         let project = test_project(config.clone(), startup_source);
+        (
+            server_with_startup(config, project, record_lookup, open_recorded),
+            opened,
+        )
+    }
+
+    fn server_with_startup(
+        config: Config,
+        project: Sandboxes,
+        record_lookup: Arc<RecordLookup>,
+        open_recorded: Arc<OpenRecorded>,
+    ) -> SandboxServer {
         let server = SandboxServer::new().with_record_hooks(record_lookup, open_recorded);
         assert!(
             server.startup.set(Startup { config, project }).is_ok(),
             "test startup is installed once"
         );
-        (server, opened)
+        server
     }
 
     #[test]
@@ -1569,6 +1600,112 @@ mod tests {
                 case.description
             );
         }
+    }
+
+    #[tokio::test]
+    async fn sandbox_create_repairs_a_cross_tool_record_with_its_own_project() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let recorded_config = create_test_config("jj");
+        let recorded_project = test_project_at(
+            recorded_config,
+            RecordedSource::Jj,
+            records.path().to_path_buf(),
+            backend.clone(),
+        );
+        recorded_project.create("demo").await.expect("seed record");
+        backend.mark_missing("demo");
+
+        let startup_config = create_test_config("git");
+        let startup_project = test_project_at(
+            startup_config.clone(),
+            RecordedSource::Git {
+                mode: ScmMode::Direct,
+            },
+            records.path().to_path_buf(),
+            backend,
+        );
+        let record_lookup: Arc<RecordLookup> =
+            Arc::new(|_config, name| Ok((name == "demo").then_some(RecordedSource::Jj)));
+        let pending_project = Arc::new(Mutex::new(Some(recorded_project)));
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let opened_by_opener = Arc::clone(&opened);
+        let pending_by_opener = Arc::clone(&pending_project);
+        let open_recorded: Arc<OpenRecorded> = Arc::new(move |_config, source| {
+            opened_by_opener
+                .lock()
+                .expect("opened sources")
+                .push(source);
+            Ok(pending_by_opener
+                .lock()
+                .expect("pending project")
+                .take()
+                .expect("the recorded project opens once"))
+        });
+        let server = server_with_startup(
+            startup_config,
+            startup_project,
+            record_lookup,
+            open_recorded,
+        );
+
+        server
+            .sandbox_create(Parameters(SandboxCreateArgs {
+                name: "demo".to_string(),
+            }))
+            .await
+            .expect("the cross-tool record repairs");
+        assert_eq!(
+            opened.lock().expect("opened sources").as_slice(),
+            &[RecordedSource::Jj]
+        );
+    }
+
+    #[tokio::test]
+    async fn sandbox_create_uses_startup_for_a_genuinely_new_name() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let startup_config = create_test_config("git");
+        let startup_project = test_project_at(
+            startup_config.clone(),
+            RecordedSource::Git {
+                mode: ScmMode::Direct,
+            },
+            records.path().to_path_buf(),
+            backend,
+        );
+        let record_lookup: Arc<RecordLookup> = Arc::new(|_config, _name| Ok(None));
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let opened_by_opener = Arc::clone(&opened);
+        let open_recorded: Arc<OpenRecorded> = Arc::new(move |config, source| {
+            opened_by_opener
+                .lock()
+                .expect("opened sources")
+                .push(source.clone());
+            Ok(test_project(config, source))
+        });
+        let server = server_with_startup(
+            startup_config,
+            startup_project,
+            record_lookup,
+            open_recorded,
+        );
+
+        server
+            .sandbox_create(Parameters(SandboxCreateArgs {
+                name: "fresh".to_string(),
+            }))
+            .await
+            .expect("a fresh sandbox is created");
+        assert!(opened.lock().expect("opened sources").is_empty());
+        let loaded = crate::metadata_store::load_sandbox_at(records.path(), "fresh")
+            .expect("record loads")
+            .expect("fresh record exists");
+        let crate::metadata_store::LoadedSandbox::Current(stored) = loaded else {
+            panic!("the fresh record is current");
+        };
+        assert_eq!(stored.vcs(), "git");
+        assert!(!stored.remote);
     }
 
     struct TestProvider {
