@@ -32,18 +32,58 @@ impl Default for Policy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Event {
+pub(crate) enum Event {
     Waiting,
     Contended,
     Acquired,
     TimedOut,
+    Released {
+        /// How long the guard covered its operation.
+        held: Duration,
+    },
 }
 
+pub(crate) type Observer = Arc<dyn Fn(Event, &str, &str, &Path) + Send + Sync + 'static>;
+
 /// A held per-sandbox lock.
-#[derive(Debug)]
 pub struct Guard {
     _file: Option<std::fs::File>,
     _local: OwnedMutexGuard<()>,
+    name: String,
+    path: PathBuf,
+    operation: &'static str,
+    acquired_at: Instant,
+    observer: Observer,
+}
+
+impl std::fmt::Debug for Guard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Guard")
+            .field("name", &self.name)
+            .field("path", &self.path)
+            .field("operation", &self.operation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let held = self.acquired_at.elapsed();
+        tracing::debug!(
+            sandbox = %self.name,
+            operation = self.operation,
+            lock_path = %self.path.display(),
+            hold_ms = held.as_millis(),
+            "releasing sandbox lock"
+        );
+        (self.observer)(
+            Event::Released { held },
+            &self.name,
+            self.operation,
+            &self.path,
+        );
+    }
 }
 
 /// Acquire the lock for one sandbox with the production wait policy.
@@ -62,29 +102,55 @@ pub(crate) async fn acquire_with_policy(
     name: &str,
     policy: Policy,
 ) -> Result<Guard, Error> {
-    let deadline = Instant::now() + policy.timeout;
-    acquire_with_deadline(records_dir, name, policy, deadline).await
+    acquire_with_policy_for(records_dir, name, "mutation", policy, None).await
 }
 
+/// Acquire a labelled lock, optionally reporting events to a test observer.
+pub(crate) async fn acquire_with_policy_for(
+    records_dir: &Path,
+    name: &str,
+    operation: &'static str,
+    policy: Policy,
+    observer: Option<Observer>,
+) -> Result<Guard, Error> {
+    let deadline = Instant::now() + policy.timeout;
+    acquire_with_deadline_observed(
+        records_dir,
+        name,
+        operation,
+        policy,
+        deadline,
+        observer.unwrap_or_else(|| Arc::new(|_, _, _, _| {})),
+    )
+    .await
+}
+
+#[cfg(test)]
 async fn acquire_with_deadline(
     records_dir: &Path,
     name: &str,
     policy: Policy,
     deadline: Instant,
 ) -> Result<Guard, Error> {
-    acquire_with_deadline_observed(records_dir, name, policy, deadline, |_, _, _| {}).await
+    acquire_with_deadline_observed(
+        records_dir,
+        name,
+        "test",
+        policy,
+        deadline,
+        Arc::new(|_, _, _, _| {}),
+    )
+    .await
 }
 
-async fn acquire_with_deadline_observed<F>(
+async fn acquire_with_deadline_observed(
     records_dir: &Path,
     name: &str,
+    operation: &'static str,
     policy: Policy,
     deadline: Instant,
-    on_event: F,
-) -> Result<Guard, Error>
-where
-    F: Fn(Event, &str, &Path),
-{
+    on_event: Observer,
+) -> Result<Guard, Error> {
     let started = Instant::now();
     let key = records_dir.join(name);
     let local = local_lock(&key);
@@ -99,11 +165,12 @@ where
 
     tracing::debug!(
         sandbox = name,
+        operation,
         lock_path = %path.display(),
         timeout_ms = policy.timeout.as_millis(),
         "waiting for sandbox lock"
     );
-    on_event(Event::Waiting, name, &path);
+    on_event(Event::Waiting, name, operation, &path);
 
     let mut attempts = 0_u64;
     let mut warned = false;
@@ -119,15 +186,21 @@ where
             if let FileLock::Acquired(file) = attempt {
                 tracing::debug!(
                     sandbox = name,
+                    operation,
                     lock_path = %path.display(),
                     waited_ms = started.elapsed().as_millis(),
                     attempts,
                     "acquired sandbox lock"
                 );
-                on_event(Event::Acquired, name, &path);
+                on_event(Event::Acquired, name, operation, &path);
                 return Ok(Guard {
                     _file: Some(file),
                     _local: local_guard,
+                    name: name.to_string(),
+                    path,
+                    operation,
+                    acquired_at: Instant::now(),
+                    observer: on_event,
                 });
             }
             // Do not hold the in-process lock while another process owns the
@@ -135,11 +208,12 @@ where
             drop(local_guard);
         }
 
-        on_event(Event::Contended, name, &path);
+        on_event(Event::Contended, name, operation, &path);
         let waited = started.elapsed();
         if !warned && waited >= policy.contention_warning {
             tracing::warn!(
                 sandbox = name,
+                operation,
                 lock_path = %path.display(),
                 waited_ms = waited.as_millis(),
                 "sandbox lock is contended"
@@ -152,12 +226,13 @@ where
             let waited = started.elapsed();
             tracing::warn!(
                 sandbox = name,
+                operation,
                 lock_path = %path.display(),
                 waited_ms = waited.as_millis(),
                 attempts,
                 "sandbox lock acquisition timed out"
             );
-            on_event(Event::TimedOut, name, &path);
+            on_event(Event::TimedOut, name, operation, &path);
             return Err(Error::Locked {
                 name: name.to_string(),
                 path,
@@ -327,17 +402,18 @@ mod tests {
             acquire_with_deadline_observed(
                 &records_path,
                 "demo",
+                "test",
                 super::Policy {
                     timeout: Duration::from_secs(120),
                     retry_interval: Duration::from_secs(60),
                     contention_warning: Duration::ZERO,
                 },
                 Instant::now() + Duration::from_secs(120),
-                move |event, _, _| {
+                Arc::new(move |event, _, _, _| {
                     if event == Event::Contended {
                         observed.notify_one();
                     }
-                },
+                }),
             )
             .await
         });
@@ -371,15 +447,17 @@ mod tests {
         let error = acquire_with_deadline_observed(
             records.path(),
             "demo",
+            "test",
             immediate_policy(),
             Instant::now(),
-            move |event, name, path| {
+            Arc::new(move |event, name, operation, path| {
                 captured.lock().expect("events").push((
                     event,
                     name.to_string(),
+                    operation.to_string(),
                     path.to_path_buf(),
                 ));
-            },
+            }),
         )
         .await
         .expect_err("contended");
@@ -390,22 +468,24 @@ mod tests {
         let acquired = acquire_with_deadline_observed(
             records.path(),
             "demo",
+            "test",
             recovery_policy(),
             Instant::now() + Duration::from_secs(1),
-            move |event, name, path| {
+            Arc::new(move |event, name, operation, path| {
                 captured.lock().expect("events").push((
                     event,
                     name.to_string(),
+                    operation.to_string(),
                     path.to_path_buf(),
                 ));
-            },
+            }),
         )
         .await
         .expect("acquired after release");
         drop(acquired);
 
         let events = events.lock().expect("events");
-        let phases: Vec<Event> = events.iter().map(|(event, _, _)| *event).collect();
+        let phases: Vec<Event> = events.iter().map(|(event, _, _, _)| *event).collect();
         assert_eq!(
             &phases[..4],
             &[
@@ -415,9 +495,11 @@ mod tests {
                 Event::Waiting,
             ]
         );
-        assert_eq!(phases.last(), Some(&Event::Acquired));
-        for (_, name, event_path) in events.iter() {
+        assert_eq!(phases[4], Event::Acquired);
+        assert!(matches!(phases.last(), Some(Event::Released { .. })));
+        for (_, name, operation, event_path) in events.iter() {
             assert_eq!(name, "demo");
+            assert_eq!(operation, "test");
             assert_eq!(event_path, &path);
         }
     }

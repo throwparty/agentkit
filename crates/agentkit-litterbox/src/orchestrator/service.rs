@@ -49,6 +49,7 @@ pub struct Sandboxes {
     pub(super) project_slug: String,
     records_dir: std::path::PathBuf,
     lock_policy: lock::Policy,
+    lock_observer: Option<lock::Observer>,
     fixed: Option<Selected>,
     /// Where materialised workspaces are staged, when a test overrides it.
     pub(super) staging_root: Option<PathBuf>,
@@ -103,6 +104,7 @@ impl Sandboxes {
             project_slug,
             records_dir,
             lock_policy: lock::Policy::default(),
+            lock_observer: None,
             fixed: None,
             staging_root: None,
         })
@@ -163,6 +165,7 @@ impl Sandboxes {
             project_slug,
             records_dir,
             lock_policy: lock::Policy::default(),
+            lock_observer: None,
             fixed: Some(fixed),
             staging_root: None,
         }
@@ -189,6 +192,13 @@ impl Sandboxes {
         self
     }
 
+    /// Observe lock events without installing global tracing state.
+    #[cfg(test)]
+    pub(crate) fn with_lock_observer(mut self, observer: lock::Observer) -> Self {
+        self.lock_observer = Some(observer);
+        self
+    }
+
     /// Put staged workspaces under `root` instead of the data directory.
     #[cfg(test)]
     pub fn with_staging_root(mut self, root: PathBuf) -> Self {
@@ -206,8 +216,19 @@ impl Sandboxes {
         &self.records_dir
     }
 
-    async fn acquire_lock(&self, name: &str) -> Result<lock::Guard, Error> {
-        lock::acquire_with_policy(&self.records_dir, name, self.lock_policy).await
+    async fn acquire_lock(
+        &self,
+        name: &str,
+        operation: &'static str,
+    ) -> Result<lock::Guard, Error> {
+        lock::acquire_with_policy_for(
+            &self.records_dir,
+            name,
+            operation,
+            self.lock_policy,
+            self.lock_observer.clone(),
+        )
+        .await
     }
 
     /// The binding this create will use.
@@ -244,7 +265,7 @@ impl Sandboxes {
     /// Create a sandbox, or repair one whose compute is missing.
     pub async fn create(&self, name: &str) -> Result<Performed<SandboxRecord>, Error> {
         let name = self.valid_name(name)?;
-        let _lock = self.acquire_lock(&name).await?;
+        let _lock = self.acquire_lock(&name, "create").await?;
         if let Some(loaded) = metadata_store::load_sandbox_at(&self.records_dir, &name)? {
             match loaded {
                 LoadedSandbox::Current(stored) => {
@@ -635,7 +656,7 @@ impl Sandboxes {
         name: &str,
         policy: PausedPolicy,
     ) -> Result<Option<Recovery>, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "ensure-live").await?;
         self.ensure_live_locked(name, policy).await
     }
 
@@ -696,7 +717,7 @@ impl Sandboxes {
     /// Delete a sandbox: compute first, then the branch, each half idempotent.
     pub async fn delete(&self, name: &str, guards: DeleteGuards) -> Result<Deletion, Error> {
         let name = self.valid_name(name)?;
-        let _lock = self.acquire_lock(&name).await?;
+        let _lock = self.acquire_lock(&name, "delete").await?;
 
         match metadata_store::load_sandbox_at(&self.records_dir, &name)? {
             Some(LoadedSandbox::Current(stored)) => {
@@ -899,9 +920,10 @@ impl Sandboxes {
         name: &str,
         command: &[String],
     ) -> Result<Performed<Execution>, Error> {
-        let _lock = self.acquire_lock(name).await?;
-        let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
-        let stored = self.stored(name)?;
+        let name = self.valid_name(name)?;
+        let _lock = self.acquire_lock(&name, "exec").await?;
+        let recovery = self.ensure_live_locked(&name, PausedPolicy::Refuse).await?;
+        let stored = self.stored(&name)?;
         let selected = self.select_for(&stored.sandbox, "run a command").await?;
         let reconciler = Reconciler::new(&self.vcs, &stored, &selected, &self.records_dir);
         let before = reconciler.before(Action::Tool).await?;
@@ -969,7 +991,7 @@ impl Sandboxes {
     /// Pause a sandbox, when its mechanism can.
     pub async fn pause(&self, name: &str) -> Result<(), Error> {
         let name = self.valid_name(name)?;
-        let _lock = self.acquire_lock(&name).await?;
+        let _lock = self.acquire_lock(&name, "pause").await?;
         let stored = self.stored(&name)?;
         self.pause_stored(&stored).await
     }
@@ -977,7 +999,7 @@ impl Sandboxes {
     /// Resume a paused sandbox, when its mechanism can.
     pub async fn resume(&self, name: &str) -> Result<(), Error> {
         let name = self.valid_name(name)?;
-        let _lock = self.acquire_lock(&name).await?;
+        let _lock = self.acquire_lock(&name, "resume").await?;
         let stored = self.stored(&name)?;
         let selected = self.select_for(&stored.sandbox, "resume").await?;
         let lifecycle = selected.lifecycle_or_unsupported("resume")?;
@@ -1045,7 +1067,7 @@ impl Sandboxes {
 
         let mut summary = crate::orchestrator::PauseSummary::default();
         for name in names {
-            let guard = match self.acquire_lock(&name).await {
+            let guard = match self.acquire_lock(&name, "bulk-pause").await {
                 Ok(guard) => guard,
                 Err(error @ Error::Locked { .. }) => {
                     tracing::warn!(sandbox = %name, %error, "the sandbox could not be paused");
@@ -1801,7 +1823,7 @@ impl Sandboxes {
         step: &str,
         flags: RestoreFlags,
     ) -> Result<HistoryRestore, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "restore").await?;
         let stored = self.stored(name)?;
         let selected = self.select_for(&stored.sandbox, "restore").await?;
         let restorer = Restorer::new(&self.vcs, &stored, &selected, &self.records_dir);
@@ -1944,7 +1966,7 @@ impl Sandboxes {
 
     /// Begin resolving a conflict inside the sandbox.
     pub(crate) async fn begin_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "resolve-begin").await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -1958,7 +1980,7 @@ impl Sandboxes {
 
     /// Finish a resolution, failing while the working copy still conflicts.
     pub(crate) async fn finish_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "resolve-finish").await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -1973,7 +1995,7 @@ impl Sandboxes {
         &self,
         name: &str,
     ) -> Result<Performed<Resolved>, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "resolve-abandon").await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2127,7 +2149,7 @@ impl Sandboxes {
         source: &std::path::Path,
         destination: &str,
     ) -> Result<Performed<()>, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "upload").await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2174,7 +2196,7 @@ impl Sandboxes {
         source: &str,
         destination: &std::path::Path,
     ) -> Result<Performed<()>, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "download").await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2193,7 +2215,7 @@ impl Sandboxes {
 
     /// Download the workspace and commit it to the sandbox's snapshot branch.
     pub async fn snapshot(&self, name: &str, message: &str) -> Result<Performed<()>, Error> {
-        let _lock = self.acquire_lock(name).await?;
+        let _lock = self.acquire_lock(name, "snapshot").await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2278,7 +2300,7 @@ pub(crate) fn contract_error(error: VcsError) -> Error {
 #[cfg(test)]
 mod seam_tests {
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use tempfile::TempDir;
 
@@ -4759,6 +4781,138 @@ mod seam_tests {
                 "{operation} cannot interleave with exec or its snapshot"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn delete_and_pause_time_out_instead_of_interleaving_with_gated_exec() {
+        let records = TempDir::new().expect("records");
+        let calls = crate::testing::CallLog::default();
+        let mut backend = TestBackend::new().with_call_log(calls.clone());
+        let exec_gate = backend.gate_exec();
+        let backend = Arc::new(backend);
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_observed_tree("edited")
+                .with_call_log(calls.clone()),
+        );
+        let sandboxes = Arc::new(
+            orchestrator_vcs(records.path(), backend, vcs)
+                .with_lock_policy(test_lock_policy(std::time::Duration::ZERO)),
+        );
+        sandboxes.create("demo").await.expect("create");
+        calls.clear();
+
+        let executing = {
+            let sandboxes = sandboxes.clone();
+            tokio::spawn(async move { sandboxes.exec("demo", &["true".to_string()]).await })
+        };
+        exec_gate.started().await;
+
+        let deleted = sandboxes
+            .delete("demo", DeleteGuards::ALL)
+            .await
+            .expect_err("delete cannot interleave with user exec");
+        assert!(matches!(deleted, Error::Locked { .. }), "{deleted:?}");
+        let paused = sandboxes
+            .pause("demo")
+            .await
+            .expect_err("pause cannot interleave with user exec");
+        assert!(matches!(paused, Error::Locked { .. }), "{paused:?}");
+        assert_eq!(calls.entries(), vec!["exec:demo:start".to_string()]);
+
+        exec_gate.release();
+        executing.await.expect("join").expect("exec");
+        assert_eq!(
+            calls.entries(),
+            vec![
+                "exec:demo:start".to_string(),
+                "exec:demo:end".to_string(),
+                "snapshot:litterbox: snapshot after a command".to_string(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn exec_hold_is_observable_and_delete_waits_for_the_post_command_snapshot() {
+        let records = TempDir::new().expect("records");
+        let calls = crate::testing::CallLog::default();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let observer: crate::orchestrator::lock::Observer =
+            Arc::new(move |event, name, operation, _path| {
+                let phase = match event {
+                    crate::orchestrator::lock::Event::Waiting => "wait".to_string(),
+                    crate::orchestrator::lock::Event::Contended => "contended".to_string(),
+                    crate::orchestrator::lock::Event::Acquired => "acquired".to_string(),
+                    crate::orchestrator::lock::Event::TimedOut => "timed-out".to_string(),
+                    crate::orchestrator::lock::Event::Released { held } => {
+                        format!("hold_ms={}", held.as_millis())
+                    }
+                };
+                captured
+                    .lock()
+                    .expect("events")
+                    .push(format!("{name}:{operation}:{phase}"));
+            });
+        let mut backend = TestBackend::new().with_call_log(calls.clone());
+        let exec_gate = backend.gate_exec();
+        let backend = Arc::new(backend);
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_observed_tree("edited")
+                .with_call_log(calls.clone()),
+        );
+        let sandboxes = Arc::new(
+            orchestrator_vcs(records.path(), backend, vcs)
+                .with_lock_policy(test_lock_policy(std::time::Duration::from_secs(1)))
+                .with_lock_observer(observer),
+        );
+        sandboxes.create("demo").await.expect("create");
+        calls.clear();
+        events.lock().expect("events").clear();
+
+        let executing = {
+            let sandboxes = sandboxes.clone();
+            tokio::spawn(async move { sandboxes.exec("demo", &["true".to_string()]).await })
+        };
+        exec_gate.started().await;
+        let mut deleting = Box::pin(sandboxes.delete("demo", DeleteGuards::ALL));
+        assert_pending(deleting.as_mut());
+        assert!(
+            events
+                .lock()
+                .expect("events")
+                .iter()
+                .any(|event| event == "demo:delete:wait"),
+            "the waiting mutator carries its operation label"
+        );
+
+        exec_gate.release();
+        executing.await.expect("join").expect("exec");
+        deleting.await.expect("delete after the snapshot");
+
+        assert_eq!(
+            calls.entries(),
+            vec![
+                "exec:demo:start".to_string(),
+                "exec:demo:end".to_string(),
+                "snapshot:litterbox: snapshot after a command".to_string(),
+                "staging:litterbox/demo".to_string(),
+                "delete:demo".to_string(),
+                "delete-branch:demo".to_string(),
+            ],
+            "delete starts only after the post-command snapshot"
+        );
+        let events = events.lock().expect("events");
+        let exec_release = events
+            .iter()
+            .position(|event| event.starts_with("demo:exec:hold_ms="))
+            .expect("the exec hold log carries its operation and duration");
+        let delete_acquired = events
+            .iter()
+            .position(|event| event == "demo:delete:acquired")
+            .expect("the waiter eventually acquires");
+        assert!(exec_release < delete_acquired, "{events:?}");
     }
 
     #[tokio::test]
