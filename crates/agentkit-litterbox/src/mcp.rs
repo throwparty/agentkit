@@ -200,7 +200,7 @@ impl SandboxServer {
         match (self.record_lookup)(&startup.config, sandbox)
             .map_err(|error| map_contract(error.into()))?
         {
-            Some(recorded) if recorded.tool() != startup.project.tool() => {
+            Some(recorded) if &recorded != startup.project.source() => {
                 let project = (self.open_recorded)(startup.config.clone(), recorded)
                     .map_err(|error| map_contract(error.into()))?;
                 Ok(Project::Owned(Box::new(project)))
@@ -1505,6 +1505,20 @@ mod tests {
                 records: vec![("demo", direct())],
                 query: "demo",
                 opened: None,
+            },
+            Case {
+                description: "a remote record recomposes away from direct startup",
+                startup: direct(),
+                records: vec![("demo", remote())],
+                query: "demo",
+                opened: Some(remote()),
+            },
+            Case {
+                description: "a direct record recomposes away from remote startup",
+                startup: remote(),
+                records: vec![("demo", direct())],
+                query: "demo",
+                opened: Some(direct()),
             },
             Case {
                 description: "a cross-tool record recomposes",
