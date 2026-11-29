@@ -648,6 +648,11 @@ impl Vcs for JjVcs {
         let _guard = self.lock()?;
         let sandbox = sandbox_of(workspace);
         let target = self.workspace(sandbox);
+        let saved = self.sandbox_tip(workspace)?;
+        let observed = self.observe(workspace, staging)?;
+        if observed == self.tree(&saved)? {
+            return Ok(saved);
+        }
         if staging != target {
             copy_tree(staging, &target)?;
         }
@@ -1533,6 +1538,23 @@ mod tests {
         assert!(status.success(), "jj {args:?}");
     }
 
+    fn operation_id(root: &Path) -> String {
+        super::ops::jj(
+            &runner(),
+            root,
+            &[
+                "--ignore-working-copy",
+                "op",
+                "log",
+                "--limit",
+                "1",
+                "-T",
+                "self.id()",
+            ],
+        )
+        .expect("operation id")
+    }
+
     #[test]
     fn resolve_begin_writes_a_conflicted_merge() {
         unsafe {
@@ -1792,6 +1814,14 @@ mod tests {
             observed, base_tree,
             "a tracked path matched by .gitignore stays in the tree"
         );
+
+        let operation = operation_id(&vcs.root);
+        let unchanged = vcs
+            .snapshot(&workspace, &vcs.workspace("demo"), "identical")
+            .expect("bound unchanged snapshot");
+        assert_eq!(unchanged, prepared.base);
+        assert_eq!(vcs.sandbox_tip(&workspace).expect("saved"), prepared.base);
+        assert_eq!(operation_id(&vcs.root), operation);
     }
 
     #[test]
@@ -1983,6 +2013,18 @@ mod tests {
             .expect("advance");
         vcs.set_synced(&workspace, &first).expect("synced");
 
+        let operation = operation_id(&vcs.root);
+        let unchanged = vcs
+            .snapshot(&workspace, staging.path(), "an identical snapshot")
+            .expect("unchanged snapshot");
+        assert_eq!(unchanged, first);
+        assert_eq!(vcs.sandbox_tip(&workspace).expect("saved"), first);
+        assert_eq!(
+            operation_id(&vcs.root),
+            operation,
+            "an identical tree writes no jj operation"
+        );
+
         // An edit in the workspace is not the saved baseline, and reading the
         // baseline must not snapshot that edit into it.
         std::fs::write(vcs.workspace("demo").join("README.md"), "two").expect("write");
@@ -2008,6 +2050,17 @@ mod tests {
         assert!(
             vcs.is_ancestor(&first, &second).expect("ancestry"),
             "the published revision survives the later snapshot"
+        );
+        let parent = super::ops::git(
+            &runner(),
+            &vcs.root,
+            &["rev-parse", &format!("{}^1", second.as_str())],
+        )
+        .expect("second snapshot parent");
+        assert_eq!(
+            parent,
+            first.as_str(),
+            "the real edit builds directly on the last real snapshot"
         );
         assert_eq!(vcs.sandbox_tip(&workspace).expect("saved"), second);
     }
