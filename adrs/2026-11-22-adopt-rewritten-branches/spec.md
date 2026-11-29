@@ -88,6 +88,8 @@ One function takes the state and the action and the conflict model and returns o
 
 Every operation that touches the workspace plans before it acts inside the sandbox lock. A mutating tool call plans then runs the steps then runs the tool then observes the workspace then plans again for `Snapshot`. The state an operation reports is the state after the second plan. A read operation runs the same first plan so that an adoption is visible before the tool reads. No watcher runs and no timer runs. No command triggers a sync.
 
+One guard covers the whole `before(Action::Tool)` to user exec to `after(snapshot)` critical section. The operation never releases and reacquires the guard between those phases. Delete, pause, resume and other mutators wait under the bounded acquisition policy from the lifecycle ADR. Lock waits and releases carry operation labels, and release logs carry hold duration, so a long `exec` hold and its waiting mutators are observable.
+
 **Slug:** `lazy-planning`
 
 ### FR-006: No tool is refused
@@ -261,6 +263,12 @@ Remove the worktree without finishing. The branch stays at the user tip. The rec
 `cargo test -p agentkit-litterbox`; `cargo clippy -p agentkit-litterbox --all-targets -- -D warnings`; `arch-lint check`; and `bash hack/arch-lint-negative.sh` pass.
 
 **Slug:** `gates-pass`
+
+### AC-011: Exec keeps one guard through its snapshot
+
+A gated backend exec proves that delete and pause cannot interleave with user work. A contender with an expired acquisition deadline returns `Error::Locked` while exec is gated. A waiting mutator starts only after the post-command snapshot, never between user exec and that snapshot. Lock events identify the `exec` operation, its hold duration and the waiting mutator.
+
+**Slug:** `exec-critical-section`
 
 ## Edge Cases
 
