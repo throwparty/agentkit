@@ -4507,6 +4507,7 @@ mod seam_tests {
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
             phase: metadata_store::ResolutionPhase::Resolving,
+            resolved: None,
             synced: "synced".to_string(),
             ours: "ours".to_string(),
             conflict: "resolution-revision".to_string(),
@@ -4544,6 +4545,7 @@ mod seam_tests {
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
             phase: metadata_store::ResolutionPhase::Resolving,
+            resolved: None,
             synced: "base".to_string(),
             ours: "ours".to_string(),
             conflict: "conflict-revision".to_string(),
@@ -4606,6 +4608,7 @@ mod seam_tests {
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
             phase: metadata_store::ResolutionPhase::Publishing,
+            resolved: None,
             synced: "base".to_string(),
             ours: "ours".to_string(),
             conflict: "conflict".to_string(),
@@ -4658,6 +4661,7 @@ mod seam_tests {
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
             phase: metadata_store::ResolutionPhase::Publishing,
+            resolved: None,
             synced: "base".to_string(),
             ours: "ours".to_string(),
             conflict: "conflict".to_string(),
@@ -4685,6 +4689,7 @@ mod seam_tests {
         let mut stored = current_record(records.path(), "demo");
         stored.resolution = Some(metadata_store::StoredResolution {
             phase: metadata_store::ResolutionPhase::Resolving,
+            resolved: None,
             synced: "base".to_string(),
             ours: "ours".to_string(),
             conflict: "conflict".to_string(),

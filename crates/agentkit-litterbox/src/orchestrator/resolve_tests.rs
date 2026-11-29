@@ -9,9 +9,9 @@ use crate::metadata_store::{
 use crate::orchestrator::resolve::Resolver;
 use crate::sandbox::contract::{Backend, Error, SandboxRecord, WorkspaceBinding};
 use crate::sandbox::selected::Selected;
-use crate::testing::vcs::TestVcs;
+use crate::testing::vcs::{Operation, TestVcs};
 use crate::testing::{CallLog, FaultPoint, TestBackend};
-use crate::vcs::Vcs;
+use crate::vcs::{Vcs, Workspace};
 
 fn selected() -> Selected {
     let core: Arc<dyn Backend> = Arc::new(TestBackend::new());
@@ -475,6 +475,7 @@ async fn publishing_blocks_finish_and_abandon_remains_a_recovery_exit() {
     let mut stored = stored();
     stored.resolution = Some(StoredResolution {
         phase: ResolutionPhase::Publishing,
+        resolved: None,
         synced: "synced".to_string(),
         ours: "ours".to_string(),
         conflict: "conflict".to_string(),
@@ -538,6 +539,120 @@ async fn finish_fails_while_conflicts_remain_and_clears_when_they_are_gone() {
 }
 
 #[tokio::test]
+async fn finish_retries_from_reloaded_finishing_records_without_duplicate_advancement() {
+    let cases = [
+        (Some(Operation::Advance), FaultPoint::Before),
+        (Some(Operation::Advance), FaultPoint::After),
+        (Some(Operation::SetSandboxTip), FaultPoint::Before),
+        (Some(Operation::SetSandboxTip), FaultPoint::After),
+        (Some(Operation::SetSynced), FaultPoint::Before),
+        (Some(Operation::SetSynced), FaultPoint::After),
+        (None, FaultPoint::Before),
+        (None, FaultPoint::After),
+    ];
+
+    for (operation, point) in cases {
+        let dir = TempDir::new().expect("tempdir");
+        let selected = selected();
+        let test = Arc::new(
+            TestVcs::new()
+                .with_tip("branch-tip")
+                .with_sandbox_tip("sandbox-tip")
+                .with_synced("synced-revision")
+                .with_conflicts_for("resolution-revision", &["file.txt"]),
+        );
+        let vcs: Arc<dyn Vcs> = test.clone();
+        let stored = stored();
+        let records = TestRecords::new(CallLog::default());
+        let writer =
+            |dir: &Path, name: &str, stored: &StoredSandbox| records.store(dir, name, stored);
+        Resolver::new(&vcs, &stored, &selected, dir.path())
+            .with_record_writer(&writer)
+            .begin()
+            .await
+            .expect("begin");
+        test.clear_conflicts("resolution-revision");
+        if let Some(operation) = operation {
+            test.fail_once(operation, point);
+        } else {
+            records.fail_phase(None, point);
+        }
+
+        let initial = current(
+            metadata_store::load_sandbox_at(dir.path(), "demo")
+                .expect("load")
+                .expect("present"),
+        );
+        let error = Resolver::new(&vcs, &initial, &selected, dir.path())
+            .with_record_writer(&writer)
+            .finish()
+            .expect_err("the injected finish step fails");
+        assert!(
+            error
+                .to_string()
+                .contains("retry `sandbox-reconcile finish`"),
+            "{operation:?} {point:?}: {error}"
+        );
+
+        let reloaded = current(
+            metadata_store::load_sandbox_at(dir.path(), "demo")
+                .expect("load")
+                .expect("present"),
+        );
+        let cleared_after_error = operation.is_none() && point == FaultPoint::After;
+        if cleared_after_error {
+            assert!(reloaded.resolution.is_none());
+        } else {
+            let open = reloaded.resolution.as_ref().expect("Finishing record");
+            assert_eq!(open.phase, ResolutionPhase::Finishing);
+            assert_eq!(open.resolved.as_deref(), Some("resolution-revision"));
+        }
+
+        // A retry must not replace the recorded revision with a new working
+        // copy tip, regardless of which write failed in the previous attempt.
+        test.move_working_copy("moved-working-copy");
+        let retry = Resolver::new(&vcs, &reloaded, &selected, dir.path())
+            .with_record_writer(&writer)
+            .finish();
+        if cleared_after_error {
+            assert!(
+                retry
+                    .expect_err("the cleared record was already final")
+                    .to_string()
+                    .contains("no resolution")
+            );
+        } else {
+            retry.expect("retry converges");
+        }
+
+        assert_eq!(
+            test.advanced(),
+            vec!["resolution-revision".to_string()],
+            "advance landed once for {operation:?} {point:?}"
+        );
+        let workspace = Workspace::from_branch(&stored.branch_name);
+        assert_eq!(
+            test.tip(&workspace).expect("tip").as_str(),
+            "resolution-revision"
+        );
+        assert_eq!(
+            test.sandbox_tip(&workspace).expect("sandbox tip").as_str(),
+            "resolution-revision"
+        );
+        assert_eq!(
+            test.synced(&workspace).expect("synced").as_str(),
+            "resolution-revision"
+        );
+        let finished = current(
+            metadata_store::load_sandbox_at(dir.path(), "demo")
+                .expect("load")
+                .expect("present"),
+        );
+        assert!(finished.resolution.is_none());
+    }
+}
+
+#[tokio::test]
 async fn finish_refuses_when_the_shared_tip_moved_after_begin() {
     let dir = TempDir::new().expect("tempdir");
     let selected = selected();
@@ -557,6 +672,8 @@ async fn finish_refuses_when_the_shared_tip_moved_after_begin() {
 
     let error = resolver.finish().expect_err("the tip moved");
     assert!(error.to_string().contains("shared branch moved"), "{error}");
+    assert!(error.to_string().contains("abandon"), "{error}");
+    assert!(error.to_string().contains("begin"), "{error}");
     assert!(
         test.advanced().is_empty(),
         "nothing is written over the newer tip"

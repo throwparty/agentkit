@@ -110,7 +110,7 @@ Every MCP tool that mutates a sandbox appends the workspace block. While a resol
 
 ### FR-006: Finishing
 
-`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. When it does not, Litterbox performs the write. For a divergence, on either backend, it advances the shared branch to the revision under resolution with a compare-and-swap against the tip the plan read, then records that revision as `synced`; the revision descends from both tips, so no second commit is minted. The agent writes no ref. `finish` refuses a `publishing` record and directs the caller to retry `begin` or use a recovery exit.
+`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. When the working copy is clean, Litterbox persists phase `finishing` and that exact resolved revision before any ref write. For a divergence, on either backend, it advances the shared branch to the recorded revision with a compare-and-swap against the tip the plan read, ensures the sandbox tip names that revision, sets `synced` to it, and clears the resolution record. The revision descends from both tips, so no second commit is minted. The agent writes no ref. A retry reads the `finishing` record and uses its resolved revision even if the mutable working copy has moved. It skips advance only when the shared tip already equals the resolved revision, and always performs the remaining idempotent steps. A post-write failure names retrying `finish`; a genuine compare-and-swap race names `abandon` followed by a fresh `begin`. `finish` refuses a `publishing` record and directs the caller to retry `begin` or use a recovery exit.
 
 **Slug:** `finish-resolution`
 
@@ -140,7 +140,7 @@ Under `Bound` the resolution revision is created with `jj new` and never by edit
 
 ### FR-011: Tracking the introducing revision
 
-Resolution tracks the revision it began from by position, through the ref it came from or the parent chain. It never stores the commit id across a resolution, because resolving rewrites the revision and the old id keeps reporting a conflict.
+While the agent edits, resolution tracks the revision it began from by position, through the ref it came from or the parent chain. It does not keep using the original conflict commit id, because resolving rewrites that revision and the old id keeps reporting a conflict. Once the working copy is clean, `finish` stores the new resolved commit id in the `finishing` record so every retry uses the same clean revision.
 
 **Slug:** `introducing-commit`
 
@@ -158,7 +158,7 @@ Tools that change `/src` still snapshot during the `resolving` phase. The snapsh
 
 ### FR-014: The open resolution
 
-An open resolution is recorded on the sandbox with its phase, the `synced` revision it began from, the sandbox branch tip it replaced, the conflict revision, and the shared tip used for the final compare-and-swap. The phase is `publishing` until copied-workspace publication succeeds and `resolving` afterwards. A legacy record with no phase reads as `resolving` without rewriting the record. The record survives a restart, is cleared by `finish` and `abandon`, and is removed when the sandbox is deleted. While the phase is `resolving`, the revision under resolution is read from the working copy on every operation and is never stored, because resolving rewrites it; the recorded sandbox tip is a parent of that revision and resolving never rewrites it.
+An open resolution is recorded on the sandbox with its phase, the `synced` revision it began from, the sandbox branch tip it replaced, the conflict revision, and the shared tip used for the final compare-and-swap. The phase is `publishing` until copied-workspace publication succeeds, `resolving` while the agent edits, and `finishing` while the final refs and record are updated. The `finishing` record also stores the clean resolved revision before advance. A legacy record with no phase reads as `resolving` without rewriting the record. The record survives a restart, is cleared by `finish` and `abandon`, and is removed when the sandbox is deleted. While the phase is `resolving`, the revision under resolution is read from the working copy on every operation and is never stored, because resolving rewrites it; the recorded sandbox tip is a parent of that revision and resolving never rewrites it.
 
 **Slug:** `open-resolution`
 
@@ -184,7 +184,7 @@ The conflict report is bounded by the number of conflicted paths. It never carri
 
 ### NFR-004: No lost writes
 
-The final branch move is a compare-and-swap against the tip the plan read. A tip that moves under a `finish` is abandoned and replanned a bounded number of times, then the operation fails naming both tips.
+The final branch move is a compare-and-swap against the recorded shared tip. A `finishing` record makes advance, sandbox-tip and synced updates, and record clearing resumable without advancing the branch twice. A failure after any write says to retry `finish`. A genuine compare-and-swap race leaves the record intact and names `abandon` before a fresh `begin`; it never recommends a second `begin` while the old resolution is still open.
 
 **Slug:** `no-lost-writes`
 
@@ -244,6 +244,12 @@ Call every MCP tool involved in resolution and confirm no file, ref or directory
 
 **Slug:** `gates-pass`
 
+### AC-009: Finish resumes after every write
+
+Inject a failure before and after advance, sandbox-tip update, synced update, and record clearing. Reload the resolution record and reconstruct the resolver before each retry. Every case converges with the shared branch, sandbox branch, and `synced` at the recorded resolved revision and no open record. Advance lands at most once, including when an error arrives after the ref moved and when the mutable working copy points somewhere else on retry.
+
+**Slug:** `finish-resumable`
+
 ## Edge Cases
 
 ### EC-001: Beginning with no conflict
@@ -253,7 +259,7 @@ Calling `begin` when the sandbox branch and the shared branch agree, or when the
 **Slug:** `begin-without-conflict`
 ### EC-002: The branch moves during resolution
 
-A `finish` against a branch tip the plan did not read is abandoned and replanned. The resolution in `/src` survives, and the operation reports the new tip.
+A `finish` compare-and-swap against a branch tip the plan did not read fails without writing the resolution and names `abandon` followed by a fresh `begin`. The resolution in `/src` survives. A failure after a ref write instead leaves a `finishing` record for retry; the retry uses the recorded resolved revision and completes only the steps still needed.
 
 **Slug:** `branch-moves-during-resolution`
 ### EC-003: The agent stops mid-resolution
@@ -278,7 +284,7 @@ Under `Copied` the sandbox holds no `.jj`. Resolution writes the conflicted tree
 **Slug:** `copied-resolution`
 ### EC-007: A stale revision id
 
-An operation that held a commit id from before a resolution resolves the revision by ref or parent chain. It must not report the stale revision as conflicted.
+An operation that held the original conflict commit id from before a resolution resolves the current working revision by ref or parent chain. It must not report the stale conflict revision as the current resolution. The clean revision stored by `finishing` is the exception: it is captured after resolution and remains the retry target.
 
 **Slug:** `stale-revision`
 ### EC-008: A conflict with no base

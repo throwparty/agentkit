@@ -179,6 +179,7 @@ impl<'a> Resolver<'a> {
         }
         let open = StoredResolution {
             phase: ResolutionPhase::Publishing,
+            resolved: None,
             synced: synced.as_str().to_string(),
             ours: ours.as_str().to_string(),
             conflict: begun.revision.as_str().to_string(),
@@ -239,57 +240,120 @@ impl<'a> Resolver<'a> {
         let open = self.open()?;
         refuse_while_publishing(Some(&open), "finish a resolution")?;
         let workspace = self.workspace();
-        let revision = self
-            .vcs
-            .working_copy_tip(&workspace)
-            .map_err(contract_error)?;
-        let conflicts = self.vcs.conflicts(&revision).map_err(contract_error)?;
-        if !conflicts.is_empty() {
-            return Err(Error::failed(format!(
-                "{} conflicted paths remain; resolve them before finishing",
-                conflicts.len()
-            )));
-        }
+        let (revision, conflicts) = match open.phase {
+            ResolutionPhase::Resolving => {
+                let revision = self
+                    .vcs
+                    .working_copy_tip(&workspace)
+                    .map_err(contract_error)?;
+                let conflicts = self.vcs.conflicts(&revision).map_err(contract_error)?;
+                if !conflicts.is_empty() {
+                    return Err(Error::failed(format!(
+                        "{} conflicted paths remain; resolve them before finishing",
+                        conflicts.len()
+                    )));
+                }
+
+                // Fix the resolved revision before the first ref write. A retry
+                // never derives a different answer from a moving working copy.
+                let mut finishing = open.clone();
+                finishing.phase = ResolutionPhase::Finishing;
+                finishing.resolved = Some(revision.as_str().to_string());
+                self.record(Some(finishing))
+                    .map_err(|error| finish_retry("record the resolved revision", error))?;
+                (revision, conflicts)
+            }
+            ResolutionPhase::Finishing => {
+                let Some(recorded) = open.resolved.as_ref().filter(|value| !value.is_empty())
+                else {
+                    return Err(Error::failed(
+                        "the Finishing resolution record has no resolved revision; use explicit \
+                         restore with --discard-resolution and --discard-work, then begin again"
+                            .to_string(),
+                    ));
+                };
+                let revision = Revision::new(recorded.clone());
+                let conflicts = self.vcs.conflicts(&revision).map_err(|error| {
+                    finish_retry("check the recorded revision", contract_error(error))
+                })?;
+                if !conflicts.is_empty() {
+                    return Err(Error::failed(
+                        "the recorded resolved revision still carries conflicts; abandon the \
+                         resolution before beginning again"
+                            .to_string(),
+                    ));
+                }
+                (revision, conflicts)
+            }
+            ResolutionPhase::Publishing => unreachable!("publication was refused above"),
+        };
 
         let theirs = if open.theirs.is_empty() {
             self.vcs.tip(&workspace).map_err(contract_error)?
         } else {
             Revision::new(open.theirs.clone())
         };
-        let resolved = self.vcs.tree(&revision).map_err(contract_error)?;
+        let resolved = self
+            .vcs
+            .tree(&revision)
+            .map_err(|error| finish_retry("read the resolved tree", contract_error(error)))?;
         let ours_revision = Revision::new(open.ours.clone());
-        let ours = self.vcs.tree(&ours_revision).map_err(contract_error)?;
-        let theirs_tree = self.vcs.tree(&theirs).map_err(contract_error)?;
+        let ours = self
+            .vcs
+            .tree(&ours_revision)
+            .map_err(|error| finish_retry("read the sandbox tree", contract_error(error)))?;
+        let theirs_tree = self
+            .vcs
+            .tree(&theirs)
+            .map_err(|error| finish_retry("read the shared tree", contract_error(error)))?;
         let dropped_from_ours = self
             .vcs
             .changed_paths(&ours, &resolved)
-            .map_err(contract_error)?;
+            .map_err(|error| finish_retry("compare the sandbox tree", contract_error(error)))?;
         let dropped_from_theirs = self
             .vcs
             .changed_paths(&theirs_tree, &resolved)
-            .map_err(contract_error)?;
+            .map_err(|error| finish_retry("compare the shared tree", contract_error(error)))?;
 
-        match self.vcs.advance(&workspace, &revision, &theirs) {
-            Ok(()) => {}
-            Err(crate::vcs::Error::Raced) => {
-                return Err(Error::failed(
-                    "the shared branch moved while the resolution was open; the resolution was \
-                     not written. Re-run begin against the new tip."
-                        .to_string(),
-                ));
+        let landed = self
+            .vcs
+            .tip(&workspace)
+            .map_err(|error| finish_retry("read the shared tip", contract_error(error)))?;
+        if landed != revision {
+            match self.vcs.advance(&workspace, &revision, &theirs) {
+                Ok(()) => {}
+                Err(crate::vcs::Error::Raced) => {
+                    let after = self.vcs.tip(&workspace).map_err(|error| {
+                        finish_retry("recheck the shared tip", contract_error(error))
+                    })?;
+                    if after != revision {
+                        return Err(Error::failed(
+                            "the shared branch moved while the resolution was open; the \
+                             resolution was not written. Run `sandbox-reconcile abandon`, then \
+                             `sandbox-reconcile begin` against the new tip."
+                                .to_string(),
+                        ));
+                    }
+                }
+                Err(error) => {
+                    return Err(finish_retry(
+                        "advance the shared branch",
+                        contract_error(error),
+                    ));
+                }
             }
-            Err(error) => return Err(contract_error(error)),
         }
-        // The working copy is now published. Record it as the saved baseline
-        // and leave a fresh working copy, so later edits cannot rewrite it.
+
+        // Every remaining write is unconditional and idempotent. The saved
+        // sandbox tip and synced baseline must both name the stable revision.
         self.vcs
             .set_sandbox_tip(&workspace, &revision)
-            .map_err(contract_error)?;
-        let landed = self.vcs.tip(&workspace).map_err(contract_error)?;
+            .map_err(|error| finish_retry("set the sandbox tip", contract_error(error)))?;
         self.vcs
-            .set_synced(&workspace, &landed)
-            .map_err(contract_error)?;
-        self.record(None)?;
+            .set_synced(&workspace, &revision)
+            .map_err(|error| finish_retry("set the synced revision", contract_error(error)))?;
+        self.record(None)
+            .map_err(|error| finish_retry("clear the resolution record", error))?;
         Ok(Resolved {
             synced: Revision::new(open.synced),
             conflicts,
@@ -335,6 +399,13 @@ impl<'a> Resolver<'a> {
             dropped_from_theirs: Vec::new(),
         })
     }
+}
+
+fn finish_retry(step: &str, error: Error) -> Error {
+    Error::failed(format!(
+        "resolution finish could not {step}: {error}; retry `sandbox-reconcile finish`. If no \
+         resolution remains open, clearing the record had already completed"
+    ))
 }
 
 fn publication_error(error: Error) -> Error {
