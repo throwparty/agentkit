@@ -12,10 +12,13 @@ mod restore;
 
 pub use config::JjVcsConfig;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::domain::SandboxError;
+use crate::process::{CommandRunner, SystemRunner};
 use crate::sandbox::contract::{BindingSupport, SnapshotSelector};
 use crate::vcs::git_common::IgnoreFiles;
 use crate::vcs::{
@@ -36,18 +39,26 @@ pub struct JjVcs {
     host: PathBuf,
     lock: Mutex<()>,
     config: Option<String>,
+    runner: Arc<dyn CommandRunner>,
+}
+
+fn system_runner() -> SystemRunner {
+    SystemRunner::with_budgets(Duration::from_secs(30), Duration::from_secs(5 * 60))
 }
 
 impl JjVcs {
     /// Build the backend for one project.
     pub fn open(project_slug: &str, config: Option<String>) -> Result<Self, SandboxError> {
         let host = std::env::current_dir().map_err(SandboxError::Io)?;
-        ops::probe(&host).map_err(|error| SandboxError::Config(error.to_string()))?;
+        let runner: Arc<dyn CommandRunner> = Arc::new(system_runner());
+        ops::probe(runner.as_ref(), &host)
+            .map_err(|error| SandboxError::Config(error.to_string()))?;
         let vcs = Self {
             root: clone::root(project_slug),
             host,
             lock: Mutex::new(()),
             config,
+            runner,
         };
         // The config path and its candidate file are shared between processes.
         // `prepare` already runs under this lock; take it here too so two CLI
@@ -61,6 +72,10 @@ impl JjVcs {
         Ok(vcs)
     }
 
+    fn runner(&self) -> &dyn CommandRunner {
+        self.runner.as_ref()
+    }
+
     /// Apply the per-repo config string the clone includes.
     ///
     /// The caller holds the clone lock. jj keeps a repository's config under
@@ -72,7 +87,11 @@ impl JjVcs {
         if !self.root.join(".jj").is_dir() {
             return Ok(());
         }
-        let path = PathBuf::from(ops::jj(&self.root, &["config", "path", "--repo"])?);
+        let path = PathBuf::from(ops::jj(
+            self.runner(),
+            &self.root,
+            &["config", "path", "--repo"],
+        )?);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(Error::Io)?;
         }
@@ -83,6 +102,7 @@ impl JjVcs {
             message: "the config path is not UTF-8".to_string(),
         })?;
         ops::jj(
+            self.runner(),
             &self.root,
             &[
                 "--ignore-working-copy",
@@ -113,33 +133,41 @@ impl JjVcs {
     }
 
     fn write_synced(&self, sandbox: &str, revision: &str) -> Result<(), Error> {
-        ops::git(&self.root, &["update-ref", &synced_ref(sandbox), revision])?;
+        ops::git(
+            self.runner(),
+            &self.root,
+            &["update-ref", &synced_ref(sandbox), revision],
+        )?;
         Ok(())
     }
 
     fn write_sandbox(&self, sandbox: &str, revision: &str) -> Result<(), Error> {
-        ops::git(&self.root, &["update-ref", &sandbox_ref(sandbox), revision])?;
+        ops::git(
+            self.runner(),
+            &self.root,
+            &["update-ref", &sandbox_ref(sandbox), revision],
+        )?;
         Ok(())
     }
 
     fn archive(&self, spec: &str, into: &Path) -> Result<(), Error> {
-        let output = std::process::Command::new("git")
-            .current_dir(&self.root)
-            .args(["archive", "--format=tar", spec])
-            .output()
-            .map_err(Error::Io)?;
-        if !output.status.success() {
-            return Err(Error::Backend {
+        let args = vec![
+            "archive".to_string(),
+            "--format=tar".to_string(),
+            spec.to_string(),
+        ];
+        let mut consume = move |stdout: &mut dyn std::io::Read| {
+            crate::vcs::git_common::archive::unpack_reader(stdout, into)
+                .map_err(|error| error.to_string())
+        };
+        let output = self
+            .runner
+            .run_stream("git", &args, None, Some(&self.root), 4096, &mut consume)
+            .map_err(|message| Error::Backend {
                 operation: "materialise".to_string(),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            });
-        }
-        crate::vcs::git_common::archive::unpack(&output.stdout, into).map_err(|error| {
-            Error::Backend {
-                operation: "materialise".to_string(),
-                message: error.to_string(),
-            }
-        })
+                message,
+            })?;
+        ops::checked("materialise", &output)
     }
 }
 
@@ -175,9 +203,9 @@ fn unsupported(operation: &str) -> Error {
 }
 
 /// Whether `tree` in the clone holds `path`.
-fn path_has(root: &Path, tree: &str, path: &Path) -> bool {
+fn path_has(runner: &dyn CommandRunner, root: &Path, tree: &str, path: &Path) -> bool {
     path.to_str()
-        .is_some_and(|path| ops::blob(root, tree, path).ok().flatten().is_some())
+        .is_some_and(|path| ops::blob(runner, root, tree, path).ok().flatten().is_some())
 }
 
 /// Paths from a NUL-delimited `git diff --name-only -z` result.
@@ -206,8 +234,8 @@ impl SnapshotSelector for SelectAll {
 
 /// The tree a directory's contents would produce, through the clone's object
 /// database, without committing.
-fn tree_from_dir(root: &Path, dir: &Path) -> Result<TreeId, Error> {
-    tree_from_dir_seeded(root, dir, None)
+fn tree_from_dir(runner: &dyn CommandRunner, root: &Path, dir: &Path) -> Result<TreeId, Error> {
+    tree_from_dir_seeded(runner, root, dir, None)
 }
 
 /// The tree a directory produces, optionally starting from `seed`'s entries.
@@ -215,35 +243,50 @@ fn tree_from_dir(root: &Path, dir: &Path) -> Result<TreeId, Error> {
 /// A bound workspace can contain files tracked in the saved revision that
 /// `.gitignore` now matches. jj keeps them, so an empty temporary index would
 /// report the clean workspace as dirty.
-fn tree_from_dir_seeded(root: &Path, dir: &Path, seed: Option<&str>) -> Result<TreeId, Error> {
+fn tree_from_dir_seeded(
+    runner: &dyn CommandRunner,
+    root: &Path,
+    dir: &Path,
+    seed: Option<&str>,
+) -> Result<TreeId, Error> {
     let index = tempfile::NamedTempFile::new().map_err(Error::Io)?;
     // `git add` rejects a pre-created empty index. It must create the index
     // itself; keep the temporary path so it is removed on drop.
     std::fs::remove_file(index.path()).map_err(Error::Io)?;
+    let index_text = index.path().to_str().ok_or_else(|| Error::Backend {
+        operation: "stage the workspace".to_string(),
+        message: "the temporary index path is not UTF-8".to_string(),
+    })?;
+    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    env.insert("GIT_INDEX_FILE".to_string(), index_text.to_string());
     let git_dir = root.join(".git");
+    let git_dir_text = git_dir.to_str().ok_or_else(|| Error::Backend {
+        operation: "stage the workspace".to_string(),
+        message: "the Git directory path is not UTF-8".to_string(),
+    })?;
     if let Some(tree) = seed {
-        let seeded = std::process::Command::new("git")
-            .env("GIT_INDEX_FILE", index.path())
-            .arg("--git-dir")
-            .arg(&git_dir)
-            .args(["read-tree", tree])
-            .output()
-            .map_err(Error::Io)?;
-        if !seeded.status.success() {
-            return Err(Error::Backend {
-                operation: "seed the workspace index".to_string(),
-                message: String::from_utf8_lossy(&seeded.stderr).trim().to_string(),
-            });
-        }
+        let seeded = ops::output(
+            runner,
+            "git",
+            root,
+            &["--git-dir", git_dir_text, "read-tree", tree],
+            Some(&env),
+        )?;
+        ops::checked("seed the workspace index", &seeded)?;
     }
-    let staged = std::process::Command::new("git")
-        .current_dir(dir)
-        .env("GIT_INDEX_FILE", index.path())
-        .arg("--git-dir")
-        .arg(&git_dir)
-        .arg("--work-tree")
-        .arg(dir)
-        .args([
+    let dir_text = dir.to_str().ok_or_else(|| Error::Backend {
+        operation: "stage the workspace".to_string(),
+        message: "the workspace path is not UTF-8".to_string(),
+    })?;
+    let staged = ops::output(
+        runner,
+        "git",
+        dir,
+        &[
+            "--git-dir",
+            git_dir_text,
+            "--work-tree",
+            dir_text,
             "add",
             "-A",
             "--",
@@ -251,31 +294,25 @@ fn tree_from_dir_seeded(root: &Path, dir: &Path, seed: Option<&str>) -> Result<T
             ":(exclude).jj",
             ":(exclude).git",
             ":(exclude).litterbox.lock",
-        ])
-        .output()
-        .map_err(Error::Io)?;
-    if !staged.status.success() {
-        return Err(Error::Backend {
-            operation: "stage the workspace".to_string(),
-            message: String::from_utf8_lossy(&staged.stderr).trim().to_string(),
-        });
-    }
-    let written = std::process::Command::new("git")
-        .env("GIT_INDEX_FILE", index.path())
-        .arg("--git-dir")
-        .arg(&git_dir)
-        .arg("write-tree")
-        .output()
-        .map_err(Error::Io)?;
-    if !written.status.success() {
+        ],
+        Some(&env),
+    )?;
+    ops::checked("stage the workspace", &staged)?;
+    let written = ops::output(
+        runner,
+        "git",
+        root,
+        &["--git-dir", git_dir_text, "write-tree"],
+        Some(&env),
+    )?;
+    ops::checked("write the workspace tree", &written)?;
+    if written.stdout_truncated {
         return Err(Error::Backend {
             operation: "write the workspace tree".to_string(),
-            message: String::from_utf8_lossy(&written.stderr).trim().to_string(),
+            message: "the tree id was truncated".to_string(),
         });
     }
-    Ok(TreeId::new(
-        String::from_utf8_lossy(&written.stdout).trim().to_string(),
-    ))
+    Ok(TreeId::new(written.stdout_text().trim().to_string()))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), Error> {
@@ -388,30 +425,31 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), Error> {
 }
 
 fn merge_conflicts(
+    runner: &dyn CommandRunner,
     root: &Path,
     base: &Revision,
     branch: &Revision,
     sandbox: &Revision,
 ) -> Result<Vec<PathBuf>, Error> {
-    let output = std::process::Command::new("git")
-        .current_dir(root)
-        .args([
+    let output = ops::output(
+        runner,
+        "git",
+        root,
+        &[
             "merge-tree",
             "--write-tree",
             &format!("--merge-base={}", base.as_str()),
             branch.as_str(),
             sandbox.as_str(),
-        ])
-        .output()
-        .map_err(Error::Io)?;
-    match output.status.code() {
-        Some(0) => Ok(Vec::new()),
-        Some(1) => Ok(parse_conflict_paths(&String::from_utf8_lossy(
-            &output.stdout,
-        ))),
+        ],
+        None,
+    )?;
+    match output.status {
+        0 => Ok(Vec::new()),
+        1 => Ok(parse_conflict_paths(&output.stdout_text())),
         _ => Err(Error::Backend {
             operation: "report".to_string(),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            message: output.stderr_text().trim().to_string(),
         }),
     }
 }
@@ -443,7 +481,7 @@ impl Vcs for JjVcs {
 
     fn prepare(&self, sandbox: &str) -> Result<Prepared, Error> {
         let _guard = self.lock()?;
-        clone::ensure(&self.root, &self.host)?;
+        clone::ensure(self.runner(), &self.root, &self.host)?;
         self.apply_config()?;
         let workspace = self.workspace(sandbox);
         if workspace.exists() {
@@ -454,20 +492,24 @@ impl Vcs for JjVcs {
         // The host checkout is the creation source. The clone is only as fresh
         // as its last import, so resolve the host HEAD and bring its commit in
         // when the clone does not hold it.
-        let host_head = ops::git(&self.host, &["rev-parse", "HEAD"])?;
-        if ops::git(&self.root, &["cat-file", "-e", &host_head]).is_err() {
+        let host_head = ops::git(self.runner(), &self.host, &["rev-parse", "HEAD"])?;
+        if ops::git(self.runner(), &self.root, &["cat-file", "-e", &host_head]).is_err() {
             let host_path = self.host.to_str().ok_or_else(|| Error::Backend {
                 operation: "prepare".to_string(),
                 message: "the host path is not UTF-8".to_string(),
             })?;
-            ops::git(&self.root, &["fetch", host_path, &host_head])?;
+            ops::git(self.runner(), &self.root, &["fetch", host_path, &host_head])?;
         }
         let base = host_head;
         let branch = branch_name(sandbox);
         let mut bookmarked = false;
         let mut workspace_added = false;
         let result = (|| -> Result<(), Error> {
-            ops::jj_ok(&self.root, &["bookmark", "set", &branch, "-r", &base])?;
+            ops::jj_ok(
+                self.runner(),
+                &self.root,
+                &["bookmark", "set", &branch, "-r", &base],
+            )?;
             bookmarked = true;
             if let Some(parent) = workspace.parent() {
                 std::fs::create_dir_all(parent).map_err(Error::Io)?;
@@ -477,6 +519,7 @@ impl Vcs for JjVcs {
                 message: "the workspace path is not UTF-8".to_string(),
             })?;
             ops::jj_ok(
+                self.runner(),
                 &self.root,
                 &["workspace", "add", "--name", sandbox, "-r", &base, path],
             )?;
@@ -487,14 +530,22 @@ impl Vcs for JjVcs {
         })();
         if let Err(error) = result {
             if workspace_added {
-                let _ = ops::jj_ok(&self.root, &["workspace", "forget", sandbox]);
+                let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", sandbox]);
                 let _ = std::fs::remove_dir_all(&workspace);
             }
             if bookmarked {
-                let _ = ops::jj_ok(&self.root, &["bookmark", "delete", &branch]);
+                let _ = ops::jj_ok(self.runner(), &self.root, &["bookmark", "delete", &branch]);
             }
-            let _ = ops::git(&self.root, &["update-ref", "-d", &synced_ref(sandbox)]);
-            let _ = ops::git(&self.root, &["update-ref", "-d", &sandbox_ref(sandbox)]);
+            let _ = ops::git(
+                self.runner(),
+                &self.root,
+                &["update-ref", "-d", &synced_ref(sandbox)],
+            );
+            let _ = ops::git(
+                self.runner(),
+                &self.root,
+                &["update-ref", "-d", &sandbox_ref(sandbox)],
+            );
             return Err(error);
         }
         Ok(Prepared {
@@ -526,8 +577,9 @@ impl Vcs for JjVcs {
             message: "the workspace path is not UTF-8".to_string(),
         })?;
         // The directory can be gone while the workspace is still registered.
-        let _ = ops::jj_ok(&self.root, &["workspace", "forget", sandbox]);
+        let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", sandbox]);
         ops::jj_ok(
+            self.runner(),
             &self.root,
             &[
                 "workspace",
@@ -551,7 +603,7 @@ impl Vcs for JjVcs {
         let Some(path_text) = path.to_str() else {
             return Ok(None);
         };
-        ops::blob(&self.root, tree.as_str(), path_text)
+        ops::blob(self.runner(), &self.root, tree.as_str(), path_text)
     }
 
     fn materialise(
@@ -602,9 +654,9 @@ impl Vcs for JjVcs {
         // Snapshot the working copy into a commit and publish it. `@` is
         // mutable: any later command may rewrite it, so move to a fresh child
         // and record the published commit as the saved baseline.
-        ops::jj_ok(&target, &["describe", "-m", message])?;
-        let published = ops::commit_id(&target, "@")?;
-        ops::jj_ok(&target, &["new"])?;
+        ops::jj_ok(self.runner(), &target, &["describe", "-m", message])?;
+        let published = ops::commit_id(self.runner(), &target, "@")?;
+        ops::jj_ok(self.runner(), &target, &["new"])?;
         self.write_sandbox(sandbox, &published)?;
         Ok(Revision::new(published))
     }
@@ -614,6 +666,7 @@ impl Vcs for JjVcs {
             return Ok(Vec::new());
         }
         let output = ops::git(
+            self.runner(),
             &self.root,
             &[
                 "for-each-ref",
@@ -637,6 +690,7 @@ impl Vcs for JjVcs {
         let branch = branch_name(sandbox);
         let workspace = self.workspace(sandbox);
         let has_branch = ops::git(
+            self.runner(),
             &self.root,
             &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
         )
@@ -647,13 +701,21 @@ impl Vcs for JjVcs {
                 name: sandbox.to_string(),
             });
         }
-        let _ = ops::jj_ok(&self.root, &["workspace", "forget", sandbox]);
+        let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", sandbox]);
         if has_workspace {
             let _ = std::fs::remove_dir_all(&workspace);
         }
-        let _ = ops::jj_ok(&self.root, &["bookmark", "delete", &branch]);
-        let _ = ops::git(&self.root, &["update-ref", "-d", &synced_ref(sandbox)]);
-        let _ = ops::git(&self.root, &["update-ref", "-d", &sandbox_ref(sandbox)]);
+        let _ = ops::jj_ok(self.runner(), &self.root, &["bookmark", "delete", &branch]);
+        let _ = ops::git(
+            self.runner(),
+            &self.root,
+            &["update-ref", "-d", &synced_ref(sandbox)],
+        );
+        let _ = ops::git(
+            self.runner(),
+            &self.root,
+            &["update-ref", "-d", &sandbox_ref(sandbox)],
+        );
         Ok(())
     }
 
@@ -662,16 +724,21 @@ impl Vcs for JjVcs {
     }
 
     fn expose(&self, name: &str) -> Result<bool, Error> {
-        let output = std::process::Command::new("git")
-            .current_dir(&self.host)
-            .args(["remote", "add", name])
-            .arg(&self.root)
-            .output()
-            .map_err(Error::Io)?;
-        if output.status.success() {
+        let root = self.root.to_str().ok_or_else(|| Error::Backend {
+            operation: "expose".to_string(),
+            message: "the clone path is not UTF-8".to_string(),
+        })?;
+        let output = ops::output(
+            self.runner(),
+            "git",
+            &self.host,
+            &["remote", "add", name, root],
+            None,
+        )?;
+        if output.success() {
             return Ok(true);
         }
-        let existing = ops::git(&self.host, &["remote", "get-url", name])?;
+        let existing = ops::git(self.runner(), &self.host, &["remote", "get-url", name])?;
         let existing = Path::new(existing.trim());
         if existing == self.root {
             return Ok(false);
@@ -694,9 +761,14 @@ impl Vcs for JjVcs {
             operation: "expose".to_string(),
             message: "the clone path is not UTF-8".to_string(),
         })?;
-        ops::git(&self.host, &["remote", "set-url", name, root])?;
+        ops::git(
+            self.runner(),
+            &self.host,
+            &["remote", "set-url", name, root],
+        )?;
         let spec = format!("+refs/heads/*:refs/remotes/{name}/*");
         ops::git(
+            self.runner(),
             &self.host,
             &[
                 "config",
@@ -718,7 +790,7 @@ impl Vcs for JjVcs {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !names.contains(&name) {
-                    let _ = ops::jj_ok(&self.root, &["workspace", "forget", &name]);
+                    let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", &name]);
                     let _ = std::fs::remove_dir_all(entry.path());
                 }
             }
@@ -732,6 +804,7 @@ impl Vcs for JjVcs {
     fn tip(&self, workspace: &Workspace) -> Result<Revision, Error> {
         let branch = workspace.branch().as_str();
         Ok(Revision::new(ops::git(
+            self.runner(),
             &self.root,
             &["rev-parse", &format!("refs/heads/{branch}")],
         )?))
@@ -740,6 +813,7 @@ impl Vcs for JjVcs {
     fn set_tip(&self, workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
         let branch = workspace.branch().as_str();
         ops::jj_ok(
+            self.runner(),
             &self.root,
             &["bookmark", "set", branch, "-r", revision.as_str()],
         )?;
@@ -749,6 +823,7 @@ impl Vcs for JjVcs {
     fn synced(&self, workspace: &Workspace) -> Result<Revision, Error> {
         let sandbox = sandbox_of(workspace);
         Ok(Revision::new(ops::git(
+            self.runner(),
             &self.root,
             &["rev-parse", &synced_ref(sandbox)],
         )?))
@@ -759,11 +834,16 @@ impl Vcs for JjVcs {
     }
 
     fn tree(&self, revision: &Revision) -> Result<TreeId, Error> {
-        Ok(TreeId::new(ops::tree_id(&self.root, revision.as_str())?))
+        Ok(TreeId::new(ops::tree_id(
+            self.runner(),
+            &self.root,
+            revision.as_str(),
+        )?))
     }
 
     fn deleted_paths(&self, from: &TreeId, to: &TreeId) -> Result<Vec<PathBuf>, Error> {
         let output = ops::git_raw(
+            self.runner(),
             &self.root,
             &[
                 "diff",
@@ -779,6 +859,7 @@ impl Vcs for JjVcs {
 
     fn changed_paths(&self, from: &TreeId, to: &TreeId) -> Result<Vec<PathBuf>, Error> {
         let output = ops::git_raw(
+            self.runner(),
             &self.root,
             &[
                 "diff",
@@ -796,7 +877,11 @@ impl Vcs for JjVcs {
         let sandbox = sandbox_of(workspace);
         // A read of the saved ref never touches the workspace: running jj
         // there would snapshot `@` and change the very revision this answers.
-        match ops::git(&self.root, &["rev-parse", &sandbox_ref(sandbox)]) {
+        match ops::git(
+            self.runner(),
+            &self.root,
+            &["rev-parse", &sandbox_ref(sandbox)],
+        ) {
             Ok(revision) => Ok(Revision::new(revision)),
             Err(_) => {
                 // A clone from before the saved ref existed keeps the baseline
@@ -823,7 +908,7 @@ impl Vcs for JjVcs {
         if target.is_dir() {
             // Keep `@` a throwaway child, so editing the workspace cannot
             // rewrite the revision that was just recorded.
-            ops::jj_ok(&target, &["new", revision.as_str()])?;
+            ops::jj_ok(self.runner(), &target, &["new", revision.as_str()])?;
         }
         Ok(())
     }
@@ -836,7 +921,7 @@ impl Vcs for JjVcs {
                 name: sandbox.to_string(),
             });
         }
-        Ok(Revision::new(ops::commit_id(&target, "@")?))
+        Ok(Revision::new(ops::commit_id(self.runner(), &target, "@")?))
     }
 
     fn advance(
@@ -848,8 +933,14 @@ impl Vcs for JjVcs {
         let _guard = self.lock()?;
         let branch = workspace.branch().as_str();
         let reference = format!("refs/heads/{branch}");
-        ops::git_update_ref(&self.root, &reference, revision.as_str(), expected.as_str())?;
-        ops::jj_ok(&self.root, &["git", "import"])?;
+        ops::git_update_ref(
+            self.runner(),
+            &self.root,
+            &reference,
+            revision.as_str(),
+            expected.as_str(),
+        )?;
+        ops::jj_ok(self.runner(), &self.root, &["git", "import"])?;
         Ok(())
     }
 
@@ -864,41 +955,50 @@ impl Vcs for JjVcs {
             let seed = self
                 .sandbox_tip(workspace)
                 .ok()
-                .map(|revision| ops::tree_id(&self.root, revision.as_str()))
+                .map(|revision| ops::tree_id(self.runner(), &self.root, revision.as_str()))
                 .transpose()?;
-            return tree_from_dir_seeded(&self.root, &target, seed.as_deref());
+            return tree_from_dir_seeded(self.runner(), &self.root, &target, seed.as_deref());
         }
-        tree_from_dir(&self.root, staging)
+        tree_from_dir(self.runner(), &self.root, staging)
     }
 
     fn is_ancestor(&self, ancestor: &Revision, descendant: &Revision) -> Result<bool, Error> {
-        let output = std::process::Command::new("git")
-            .current_dir(&self.root)
-            .args([
+        let output = ops::output(
+            self.runner(),
+            "git",
+            &self.root,
+            &[
                 "merge-base",
                 "--is-ancestor",
                 ancestor.as_str(),
                 descendant.as_str(),
-            ])
-            .output()
-            .map_err(Error::Io)?;
-        match output.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
+            ],
+            None,
+        )?;
+        match output.status {
+            0 => Ok(true),
+            1 => Ok(false),
             _ => Err(Error::Backend {
                 operation: "is_ancestor".to_string(),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+                message: output.stderr_text().trim().to_string(),
             }),
         }
     }
 
     fn ensure_refs(&self, workspace: &Workspace) -> Result<(), Error> {
         let sandbox = sandbox_of(workspace);
-        if ops::git(&self.root, &["rev-parse", "--verify", &synced_ref(sandbox)]).is_err() {
+        if ops::git(
+            self.runner(),
+            &self.root,
+            &["rev-parse", "--verify", &synced_ref(sandbox)],
+        )
+        .is_err()
+        {
             let tip = self.tip(workspace)?;
             self.write_synced(sandbox, tip.as_str())?;
         }
         if ops::git(
+            self.runner(),
             &self.root,
             &["rev-parse", "--verify", &sandbox_ref(sandbox)],
         )
@@ -932,17 +1032,20 @@ impl Vcs for JjVcs {
         // ancestry. The sandbox side is rebuilt on `synced`, so the merge base
         // is the recorded agreement rather than an inferred ancestor.
         ops::jj_ok(
+            self.runner(),
             &path,
             &["new", theirs.as_str(), "-m", "litterbox: resolution theirs"],
         )?;
-        let theirs_side = ops::commit_id(&path, "@")?;
+        let theirs_side = ops::commit_id(self.runner(), &path, "@")?;
         ops::jj_ok(
+            self.runner(),
             &path,
             &["new", synced.as_str(), "-m", "litterbox: resolution ours"],
         )?;
-        ops::jj_ok(&path, &["restore", "--from", ours.as_str()])?;
-        let ours_side = ops::commit_id(&path, "@")?;
+        ops::jj_ok(self.runner(), &path, &["restore", "--from", ours.as_str()])?;
+        let ours_side = ops::commit_id(self.runner(), &path, "@")?;
         ops::jj_ok(
+            self.runner(),
             &path,
             &[
                 "new",
@@ -953,7 +1056,7 @@ impl Vcs for JjVcs {
             ],
         )?;
         Ok(Begun {
-            revision: Revision::new(ops::commit_id(&path, "@")?),
+            revision: Revision::new(ops::commit_id(self.runner(), &path, "@")?),
         })
     }
 
@@ -963,31 +1066,35 @@ impl Vcs for JjVcs {
         let path = self.workspace(sandbox);
         // The resolution lived only in `@`; the saved baseline never moved.
         self.write_sandbox(sandbox, ours.as_str())?;
-        ops::jj_ok(&path, &["new", ours.as_str()])?;
-        Ok(Revision::new(ops::commit_id(&path, "@")?))
+        ops::jj_ok(self.runner(), &path, &["new", ours.as_str()])?;
+        Ok(Revision::new(ops::commit_id(self.runner(), &path, "@")?))
     }
 
     fn conflicts(&self, revision: &Revision) -> Result<Vec<Conflict>, Error> {
-        let base_tree = ops::conflict_sides(&self.root, revision.as_str())
+        let base_tree = ops::conflict_sides(self.runner(), &self.root, revision.as_str())
             .ok()
             .and_then(|(base, _, _)| base);
-        Ok(ops::conflicts(&self.root, revision.as_str())?
-            .into_iter()
-            .map(|(path, sides)| {
-                let hunks = ops::conflict_regions(&self.root, revision.as_str(), &path);
-                // A path the common ancestor does not hold is an add/add: it
-                // has content sides but no base side.
-                let base = base_tree
-                    .as_deref()
-                    .is_some_and(|tree| path_has(&self.root, tree, &path));
-                Conflict {
-                    path,
-                    hunks,
-                    sides,
-                    base,
-                }
-            })
-            .collect())
+        Ok(
+            ops::conflicts(self.runner(), &self.root, revision.as_str())?
+                .into_iter()
+                .map(|(path, sides)| {
+                    let hunks =
+                        ops::conflict_regions(self.runner(), &self.root, revision.as_str(), &path)
+                            .unwrap_or(0);
+                    // A path the common ancestor does not hold is an add/add: it
+                    // has content sides but no base side.
+                    let base = base_tree
+                        .as_deref()
+                        .is_some_and(|tree| path_has(self.runner(), &self.root, tree, &path));
+                    Conflict {
+                        path,
+                        hunks,
+                        sides,
+                        base,
+                    }
+                })
+                .collect(),
+        )
     }
 
     fn report(&self, workspace: &Workspace) -> Result<Report, Error> {
@@ -996,7 +1103,7 @@ impl Vcs for JjVcs {
         let sandbox = self.sandbox_tip(workspace)?;
         let path = clone::reconcile(&self.root, sandbox_of(workspace));
         let worktree = path.is_dir().then_some(path);
-        let conflicts = merge_conflicts(&self.root, &base, &branch, &sandbox)?;
+        let conflicts = merge_conflicts(self.runner(), &self.root, &base, &branch, &sandbox)?;
         Ok(Report {
             base,
             branch,
@@ -1033,6 +1140,7 @@ impl Vcs for JjVcs {
             message: "the staging path is not UTF-8".to_string(),
         })?;
         ops::jj_ok(
+            self.runner(),
             &self.root,
             &[
                 "workspace",
@@ -1045,21 +1153,28 @@ impl Vcs for JjVcs {
             ],
         )?;
         ops::jj_ok(
+            self.runner(),
             &path,
             &["new", branch.as_str(), "-m", "litterbox staging: theirs"],
         )?;
-        let theirs = ops::commit_id(&path, "@")?;
+        let theirs = ops::commit_id(self.runner(), &path, "@")?;
         ops::jj_ok(
+            self.runner(),
             &path,
             &["new", base.as_str(), "-m", "litterbox staging: ours"],
         )?;
-        ops::jj_ok(&path, &["restore", "--from", sandbox_tip.as_str()])?;
-        let ours = ops::commit_id(&path, "@")?;
         ops::jj_ok(
+            self.runner(),
+            &path,
+            &["restore", "--from", sandbox_tip.as_str()],
+        )?;
+        let ours = ops::commit_id(self.runner(), &path, "@")?;
+        ops::jj_ok(
+            self.runner(),
             &path,
             &["new", &theirs, &ours, "-m", "litterbox staging: merge"],
         )?;
-        let conflicts = ops::conflicts(&path, "@")?
+        let conflicts = ops::conflicts(self.runner(), &path, "@")?
             .into_iter()
             .map(|(conflicted, _)| conflicted)
             .collect();
@@ -1080,13 +1195,13 @@ impl Vcs for JjVcs {
                 message: format!("no staging workspace at {}", path.display()),
             });
         }
-        if !ops::conflicts(&path, "@")?.is_empty() {
+        if !ops::conflicts(self.runner(), &path, "@")?.is_empty() {
             return Err(Error::Backend {
                 operation: "finish the merge".to_string(),
                 message: "the staging workspace has unresolved paths".to_string(),
             });
         }
-        let merged = ops::commit_id(&path, "@")?;
+        let merged = ops::commit_id(self.runner(), &path, "@")?;
         let tip = self.tip(workspace)?;
         if !self.is_ancestor(&tip, &Revision::new(&merged))? {
             return Err(Error::Backend {
@@ -1098,10 +1213,10 @@ impl Vcs for JjVcs {
             });
         }
         let reference = format!("refs/heads/{}", workspace.branch().as_str());
-        ops::git_update_ref(&self.root, &reference, &merged, tip.as_str())?;
-        ops::jj_ok(&self.root, &["git", "import"])?;
+        ops::git_update_ref(self.runner(), &self.root, &reference, &merged, tip.as_str())?;
+        ops::jj_ok(self.runner(), &self.root, &["git", "import"])?;
         let name = format!("{sandbox}-staging");
-        let _ = ops::jj_ok(&self.root, &["workspace", "forget", &name]);
+        let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", &name]);
         let _ = std::fs::remove_dir_all(&path);
         Ok(Finished::Landed {
             branch: Revision::new(merged),
@@ -1113,7 +1228,7 @@ impl Vcs for JjVcs {
         let sandbox = sandbox_of(workspace);
         let path = clone::reconcile(&self.root, sandbox);
         let name = format!("{sandbox}-staging");
-        let _ = ops::jj_ok(&self.root, &["workspace", "forget", &name]);
+        let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", &name]);
         if path.is_dir() {
             let _ = std::fs::remove_dir_all(&path);
         }
@@ -1131,10 +1246,11 @@ impl Vcs for JjVcs {
         path: &Path,
         _base: Option<&Revision>,
     ) -> Result<ConflictSides, Error> {
-        let (base, ours, theirs) = ops::conflict_sides(&self.root, revision.as_str())?;
+        let (base, ours, theirs) =
+            ops::conflict_sides(self.runner(), &self.root, revision.as_str())?;
         Ok(ConflictSides {
             base: base
-                .filter(|tree| path_has(&self.root, tree, path))
+                .filter(|tree| path_has(self.runner(), &self.root, tree, path))
                 .map(TreeId::new),
             ours: TreeId::new(ours),
             theirs: TreeId::new(theirs),
@@ -1151,7 +1267,7 @@ impl Vcs for JjVcs {
 
     fn history(&self, workspace: &Workspace) -> Result<Vec<HistoryStep>, Error> {
         let _guard = self.lock()?;
-        history::read(&self.root, workspace.branch().as_str())
+        history::read(self.runner(), &self.root, workspace.branch().as_str())
     }
 
     fn restore(&self, workspace: &Workspace, revision: &Revision) -> Result<Restored, Error> {
@@ -1179,13 +1295,22 @@ impl Vcs for JjVcs {
 impl JjVcs {
     /// Build a backend over an explicit clone, for tests without the data dir.
     pub(crate) fn open_at(root: PathBuf, host: PathBuf) -> Result<Self, SandboxError> {
-        ops::probe(&host).map_err(|error| SandboxError::Config(error.to_string()))?;
+        let runner: Arc<dyn CommandRunner> = Arc::new(system_runner());
+        ops::probe(runner.as_ref(), &host)
+            .map_err(|error| SandboxError::Config(error.to_string()))?;
         Ok(Self {
             root,
             host,
             lock: Mutex::new(()),
             config: None,
+            runner,
         })
+    }
+
+    /// Attach a runner for deterministic fault injection.
+    pub(crate) fn with_runner(mut self, runner: Arc<dyn CommandRunner>) -> Self {
+        self.runner = runner;
+        self
     }
 
     /// Attach a config string for tests that do not go through `open`.
@@ -1202,7 +1327,12 @@ mod tests {
     use tempfile::TempDir;
 
     use super::JjVcs;
+    use crate::process::SystemRunner;
     use crate::vcs::{Revision, Vcs};
+
+    fn runner() -> SystemRunner {
+        super::system_runner()
+    }
 
     fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
@@ -1242,7 +1372,7 @@ mod tests {
 
         jj(&root, &["new", &base, "-m", "one"]);
         std::fs::write(root.join("file.txt"), "one\n").expect("write");
-        let one = super::ops::commit_id(&root, "@").expect("one");
+        let one = super::ops::commit_id(&runner(), &root, "@").expect("one");
         vcs.set_tip(&workspace, &Revision::new(one.clone()))
             .expect("tip");
 
@@ -1289,20 +1419,21 @@ mod tests {
         let base = vcs.tip(&demo).expect("base").as_str().to_string();
 
         jj(&root, &["new", &base, "-m", "one"]);
-        let one = super::ops::commit_id(&root, "@").expect("one");
+        let one = super::ops::commit_id(&runner(), &root, "@").expect("one");
         jj(&root, &["new", &one, "-m", "two"]);
-        let two = super::ops::commit_id(&root, "@").expect("two");
+        let two = super::ops::commit_id(&runner(), &root, "@").expect("two");
         vcs.set_tip(&demo, &Revision::new(one.clone()))
             .expect("one");
         vcs.set_tip(&demo, &Revision::new(two.clone()))
             .expect("two");
 
         jj(&root, &["new", &base, "-m", "other"]);
-        let other_commit = super::ops::commit_id(&root, "@").expect("other");
+        let other_commit = super::ops::commit_id(&runner(), &root, "@").expect("other");
         vcs.set_tip(&other, &Revision::new(other_commit.clone()))
             .expect("other");
 
         let before = super::ops::jj(
+            &runner(),
             &root,
             &[
                 "--ignore-working-copy",
@@ -1317,6 +1448,7 @@ mod tests {
         .expect("op log");
         let steps = vcs.history(&demo).expect("history");
         let after = super::ops::jj(
+            &runner(),
             &root,
             &[
                 "--ignore-working-copy",
@@ -1359,7 +1491,8 @@ mod tests {
             .with_config(Some("[ui]\ncolor = \"never\"\n".to_string()));
         vcs.prepare("demo").expect("prepare");
 
-        let value = super::ops::jj(&root, &["config", "get", "ui.color"]).expect("config");
+        let value =
+            super::ops::jj(&runner(), &root, &["config", "get", "ui.color"]).expect("config");
         assert!(value.contains("never"), "{value}");
     }
 
@@ -1416,15 +1549,15 @@ mod tests {
 
         std::fs::write(root.join("file.txt"), numbered("base")).expect("write");
         jj(&root, &["describe", "-m", "base"]);
-        let base = super::ops::commit_id(&root, "@").expect("base id");
+        let base = super::ops::commit_id(&runner(), &root, "@").expect("base id");
 
         jj(&root, &["new", &base, "-m", "ours"]);
         std::fs::write(root.join("file.txt"), numbered("ours")).expect("write");
-        let ours = super::ops::commit_id(&root, "@").expect("ours id");
+        let ours = super::ops::commit_id(&runner(), &root, "@").expect("ours id");
 
         jj(&root, &["new", &base, "-m", "theirs"]);
         std::fs::write(root.join("file.txt"), numbered("theirs")).expect("write");
-        let theirs = super::ops::commit_id(&root, "@").expect("theirs id");
+        let theirs = super::ops::commit_id(&runner(), &root, "@").expect("theirs id");
 
         vcs.set_synced(&workspace, &Revision::new(base))
             .expect("synced");
@@ -1484,8 +1617,9 @@ mod tests {
 
         let host = repository();
         let data = TempDir::new().expect("data");
-        let vcs =
-            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
+        let vcs = JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf())
+            .expect("backend")
+            .with_runner(std::sync::Arc::new(runner()));
         let prepared = vcs.prepare("demo").expect("prepare");
         let tree = vcs.tree(&prepared.base).expect("tree");
 
@@ -1497,6 +1631,14 @@ mod tests {
 
         let absent = vcs.blob(&tree, Path::new("absent.txt")).expect("blob");
         assert!(absent.is_none(), "a path the tree does not hold is None");
+
+        let output = TempDir::new().expect("output");
+        vcs.materialise(&prepared.workspace, &prepared.base, output.path())
+            .expect("streamed archive unpack");
+        assert_eq!(
+            std::fs::read_to_string(output.path().join("README.md")).expect("materialised file"),
+            "hello"
+        );
     }
 
     #[test]
@@ -1514,18 +1656,18 @@ mod tests {
 
         std::fs::write(root.join("file.txt"), numbered("base")).expect("write");
         jj(&root, &["describe", "-m", "base"]);
-        let base = super::ops::commit_id(&root, "@").expect("base id");
+        let base = super::ops::commit_id(&runner(), &root, "@").expect("base id");
 
         jj(&root, &["new", &base, "-m", "theirs"]);
         std::fs::write(root.join("file.txt"), numbered("theirs")).expect("write");
-        let theirs = super::ops::commit_id(&root, "@").expect("theirs id");
+        let theirs = super::ops::commit_id(&runner(), &root, "@").expect("theirs id");
 
         jj(&root, &["new", &base, "-m", "ours"]);
         std::fs::write(root.join("file.txt"), numbered("ours")).expect("write");
-        let ours = super::ops::commit_id(&root, "@").expect("ours id");
+        let ours = super::ops::commit_id(&runner(), &root, "@").expect("ours id");
 
         jj(&root, &["new", &ours, &theirs, "-m", "merge"]);
-        let merge = super::ops::commit_id(&root, "@").expect("merge id");
+        let merge = super::ops::commit_id(&runner(), &root, "@").expect("merge id");
 
         let conflicts = vcs
             .conflicts(&Revision::new(merge.clone()))
@@ -1606,7 +1748,8 @@ mod tests {
         let workspace = vcs.prepare("demo").expect("prepare").workspace;
         let saved_ref = super::sandbox_ref("demo");
         let working = vcs.working_copy_tip(&workspace).expect("working copy");
-        super::ops::git(&root, &["update-ref", "-d", &saved_ref]).expect("delete the saved ref");
+        super::ops::git(&runner(), &root, &["update-ref", "-d", &saved_ref])
+            .expect("delete the saved ref");
 
         vcs.ensure_refs(&workspace).expect("migrate");
 
@@ -1748,18 +1891,18 @@ mod tests {
         vcs.prepare("demo").expect("prepare");
 
         jj(&root, &["describe", "-m", "base"]);
-        let base = super::ops::commit_id(&root, "@").expect("base id");
+        let base = super::ops::commit_id(&runner(), &root, "@").expect("base id");
 
         jj(&root, &["new", &base, "-m", "ours"]);
         std::fs::write(root.join("added.txt"), "ours\n").expect("write");
-        let ours = super::ops::commit_id(&root, "@").expect("ours id");
+        let ours = super::ops::commit_id(&runner(), &root, "@").expect("ours id");
 
         jj(&root, &["new", &base, "-m", "theirs"]);
         std::fs::write(root.join("added.txt"), "theirs\n").expect("write");
-        let theirs = super::ops::commit_id(&root, "@").expect("theirs id");
+        let theirs = super::ops::commit_id(&runner(), &root, "@").expect("theirs id");
 
         jj(&root, &["new", &ours, &theirs, "-m", "merge"]);
-        let merge = super::ops::commit_id(&root, "@").expect("merge id");
+        let merge = super::ops::commit_id(&runner(), &root, "@").expect("merge id");
 
         let conflicts = vcs
             .conflicts(&Revision::new(merge.clone()))
@@ -1890,10 +2033,19 @@ mod tests {
             .snapshot(&workspace, staging.path(), "sandbox")
             .expect("snapshot");
 
-        super::ops::jj_ok(&vcs.root, &["new", prepared.base.as_str(), "-m", "user"]).expect("new");
+        super::ops::jj_ok(
+            &runner(),
+            &vcs.root,
+            &["new", prepared.base.as_str(), "-m", "user"],
+        )
+        .expect("new");
         std::fs::write(vcs.root.join("file.txt"), "user\n").expect("write");
-        super::ops::jj_ok(&vcs.root, &["bookmark", "set", "litterbox/demo", "-r", "@"])
-            .expect("bookmark");
+        super::ops::jj_ok(
+            &runner(),
+            &vcs.root,
+            &["bookmark", "set", "litterbox/demo", "-r", "@"],
+        )
+        .expect("bookmark");
         let branch = vcs.tip(&workspace).expect("tip");
         assert_ne!(branch, prepared.base);
         assert_ne!(branch, sandbox);
@@ -1972,13 +2124,15 @@ mod tests {
 
         assert!(vcs.expose("litterbox").expect("repoint the remote"));
 
-        let url = super::ops::git(host.path(), &["remote", "get-url", "litterbox"]).expect("url");
+        let url = super::ops::git(&runner(), host.path(), &["remote", "get-url", "litterbox"])
+            .expect("url");
         assert_eq!(
             Path::new(url.trim()),
             root,
             "the stale store URL is replaced"
         );
         let specs = super::ops::git(
+            &runner(),
             host.path(),
             &["config", "--get-all", "remote.litterbox.fetch"],
         )

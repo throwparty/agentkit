@@ -4,55 +4,91 @@
 //! speaks the command line. Facts come from templates and `rev-parse`, never
 //! from parsing a human display.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
+use crate::process::{CommandOutput, CommandRunner};
 use crate::vcs::Error;
 
 /// The oldest jj this backend speaks to.
 const MINIMUM: (u32, u32) = (0, 40);
+/// Structured output is bounded and rejected, never parsed, at the cap.
+const STRUCTURED_LIMIT: usize = 1024 * 1024;
+/// Captured diagnostics retain the same bounded prefix as sandbox exec.
+const DIAGNOSTIC_LIMIT: usize = 4096;
 
-fn run(program: &str, cwd: &Path, args: &[&str]) -> Result<Output, Error> {
-    Command::new(program)
-        .current_dir(cwd)
-        .args(args)
-        .output()
+/// Run a command through the caller's bounded runner.
+pub(super) fn output(
+    runner: &dyn CommandRunner,
+    program: &str,
+    cwd: &Path,
+    args: &[&str],
+    env: Option<&BTreeMap<String, String>>,
+) -> Result<CommandOutput, Error> {
+    let args_owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let output = runner
+        .run_captured(
+            program,
+            &args_owned,
+            env,
+            Some(cwd),
+            STRUCTURED_LIMIT,
+            DIAGNOSTIC_LIMIT,
+        )
         .map_err(|error| Error::Backend {
             operation: format!("run {program}"),
             message: format!("could not run {program}: {error}"),
-        })
+        })?;
+    if output.stdout_truncated {
+        return Err(Error::Backend {
+            operation: format!("{program} {}", args.join(" ")),
+            message: format!(
+                "stdout exceeded the {STRUCTURED_LIMIT}-byte fact limit; refusing to parse truncated output"
+            ),
+        });
+    }
+    Ok(output)
 }
 
-fn checked(operation: &str, output: &Output) -> Result<(), Error> {
-    if output.status.success() {
+fn run(
+    runner: &dyn CommandRunner,
+    program: &str,
+    cwd: &Path,
+    args: &[&str],
+) -> Result<CommandOutput, Error> {
+    output(runner, program, cwd, args, None)
+}
+
+pub(super) fn checked(operation: &str, output: &CommandOutput) -> Result<(), Error> {
+    if output.success() {
         return Ok(());
     }
     Err(Error::Backend {
         operation: operation.to_string(),
-        message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        message: output.stderr_text().trim().to_string(),
     })
 }
 
-fn text(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
+fn text(output: &CommandOutput) -> String {
+    output.stdout_text().trim().to_string()
 }
 
 /// Run a jj command and return its trimmed stdout.
-pub fn jj(cwd: &Path, args: &[&str]) -> Result<String, Error> {
-    let output = run("jj", cwd, args)?;
+pub fn jj(runner: &dyn CommandRunner, cwd: &Path, args: &[&str]) -> Result<String, Error> {
+    let output = run(runner, "jj", cwd, args)?;
     checked(&format!("jj {}", args.join(" ")), &output)?;
     Ok(text(&output))
 }
 
 /// Run a jj command and discard its stdout.
-pub fn jj_ok(cwd: &Path, args: &[&str]) -> Result<(), Error> {
-    let output = run("jj", cwd, args)?;
+pub fn jj_ok(runner: &dyn CommandRunner, cwd: &Path, args: &[&str]) -> Result<(), Error> {
+    let output = run(runner, "jj", cwd, args)?;
     checked(&format!("jj {}", args.join(" ")), &output)
 }
 
 /// Run a git command and return its trimmed stdout.
-pub fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
-    let output = run("git", cwd, args)?;
+pub fn git(runner: &dyn CommandRunner, cwd: &Path, args: &[&str]) -> Result<String, Error> {
+    let output = run(runner, "git", cwd, args)?;
     checked(&format!("git {}", args.join(" ")), &output)?;
     Ok(text(&output))
 }
@@ -61,19 +97,30 @@ pub fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
 ///
 /// Diff and listing commands use NUL-delimited output so exotic path bytes
 /// survive; converting through a `String` would quote or replace them.
-pub fn git_raw(cwd: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
-    let output = run("git", cwd, args)?;
+pub fn git_raw(runner: &dyn CommandRunner, cwd: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let output = run(runner, "git", cwd, args)?;
     checked(&format!("git {}", args.join(" ")), &output)?;
     Ok(output.stdout)
 }
 
 /// Move a ref only if it still points at `expected`.
-pub fn git_update_ref(cwd: &Path, reference: &str, new: &str, expected: &str) -> Result<(), Error> {
-    let output = run("git", cwd, &["update-ref", reference, new, expected])?;
-    if output.status.success() {
+pub fn git_update_ref(
+    runner: &dyn CommandRunner,
+    cwd: &Path,
+    reference: &str,
+    new: &str,
+    expected: &str,
+) -> Result<(), Error> {
+    let output = run(
+        runner,
+        "git",
+        cwd,
+        &["update-ref", reference, new, expected],
+    )?;
+    if output.success() {
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr_text();
     if stderr.contains("cannot lock ref") || stderr.contains("is at") {
         return Err(Error::Raced);
     }
@@ -84,23 +131,31 @@ pub fn git_update_ref(cwd: &Path, reference: &str, new: &str, expected: &str) ->
 }
 
 /// The commit id a revset resolves to.
-pub fn commit_id(cwd: &Path, revset: &str) -> Result<String, Error> {
-    jj(cwd, &["log", "--no-graph", "-r", revset, "-T", "commit_id"])
+pub fn commit_id(runner: &dyn CommandRunner, cwd: &Path, revset: &str) -> Result<String, Error> {
+    jj(
+        runner,
+        cwd,
+        &["log", "--no-graph", "-r", revset, "-T", "commit_id"],
+    )
 }
 
 /// The tree id of a revision, through the clone's Git backend.
-pub fn tree_id(cwd: &Path, revision: &str) -> Result<String, Error> {
-    git(cwd, &["rev-parse", &format!("{revision}^{{tree}}")])
+pub fn tree_id(runner: &dyn CommandRunner, cwd: &Path, revision: &str) -> Result<String, Error> {
+    git(runner, cwd, &["rev-parse", &format!("{revision}^{{tree}}")])
 }
 
 /// The content of one path inside a tree, through the clone's Git backend.
 ///
-/// A path the tree does not hold answers `None`; the clone is local, so this
-/// is a read and not a fetch.
-pub fn blob(cwd: &Path, tree: &str, path: &str) -> Result<Option<Vec<u8>>, Error> {
+/// A path the tree does not hold answers `None`; other failures are propagated.
+pub fn blob(
+    runner: &dyn CommandRunner,
+    cwd: &Path,
+    tree: &str,
+    path: &str,
+) -> Result<Option<Vec<u8>>, Error> {
     let spec = format!("{tree}:{path}");
-    let output = run("git", cwd, &["show", &spec])?;
-    if !output.status.success() {
+    let output = run(runner, "git", cwd, &["show", &spec])?;
+    if !output.success() {
         return Ok(None);
     }
     Ok(Some(output.stdout))
@@ -109,22 +164,24 @@ pub fn blob(cwd: &Path, tree: &str, path: &str) -> Result<Option<Vec<u8>>, Error
 /// The trees of the first parent, the second parent and their merge base.
 ///
 /// The first parent is the sandbox side. A revision that is not a merge has no
-/// sides to report.
+/// sides to report. Parents without a merge base legitimately have no base.
 pub fn conflict_sides(
+    runner: &dyn CommandRunner,
     cwd: &Path,
     revision: &str,
 ) -> Result<(Option<String>, String, String), Error> {
-    let ours = git(cwd, &["rev-parse", &format!("{revision}^1^{{tree}}")])?;
-    let theirs = match git(cwd, &["rev-parse", &format!("{revision}^2^{{tree}}")]) {
-        Ok(tree) => tree,
-        Err(_) => {
-            return Err(Error::Backend {
-                operation: "read the sides of a conflict".to_string(),
-                message: format!("{revision} is not a merge"),
-            });
-        }
-    };
+    let ours = git(
+        runner,
+        cwd,
+        &["rev-parse", &format!("{revision}^1^{{tree}}")],
+    )?;
+    let theirs = git(
+        runner,
+        cwd,
+        &["rev-parse", &format!("{revision}^2^{{tree}}")],
+    )?;
     let base = git(
+        runner,
         cwd,
         &[
             "merge-base",
@@ -133,7 +190,7 @@ pub fn conflict_sides(
         ],
     )
     .ok()
-    .and_then(|commit| git(cwd, &["rev-parse", &format!("{commit}^{{tree}}")]).ok());
+    .and_then(|commit| git(runner, cwd, &["rev-parse", &format!("{commit}^{{tree}}")]).ok());
     Ok((base, ours, theirs))
 }
 
@@ -141,14 +198,19 @@ pub fn conflict_sides(
 ///
 /// jj exits non-zero and says "No conflicts found" when the revision is clean,
 /// which is not an error. Each line reads `path    N-sided conflict`.
-pub fn conflicts(cwd: &Path, revision: &str) -> Result<Vec<(PathBuf, usize)>, Error> {
+pub fn conflicts(
+    runner: &dyn CommandRunner,
+    cwd: &Path,
+    revision: &str,
+) -> Result<Vec<(PathBuf, usize)>, Error> {
     let output = run(
+        runner,
         "jj",
         cwd,
         &["--ignore-working-copy", "resolve", "--list", "-r", revision],
     )?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.success() {
+        let stderr = output.stderr_text();
         if stderr.contains("No conflicts found") {
             return Ok(Vec::new());
         }
@@ -157,7 +219,7 @@ pub fn conflicts(cwd: &Path, revision: &str) -> Result<Vec<(PathBuf, usize)>, Er
             message: stderr.trim().to_string(),
         });
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = output.stdout_text();
     let mut conflicts = Vec::new();
     for line in stdout.lines() {
         let line = line.trim();
@@ -184,13 +246,19 @@ fn sides(rest: &str) -> usize {
 /// The number of conflict regions a path holds in a revision.
 ///
 /// jj materialises the markers for `jj file show`, so a region is a line that
-/// opens a conflict. A path jj cannot show reports no regions rather than
-/// failing the whole listing.
-pub fn conflict_regions(cwd: &Path, revision: &str, path: &Path) -> usize {
-    let Some(path_text) = path.to_str() else {
-        return 0;
-    };
-    let Ok(output) = run(
+/// opens a conflict. Failure to read the path fails the whole listing.
+pub fn conflict_regions(
+    runner: &dyn CommandRunner,
+    cwd: &Path,
+    revision: &str,
+    path: &Path,
+) -> Result<usize, Error> {
+    let path_text = path.to_str().ok_or_else(|| Error::Backend {
+        operation: "read conflict regions".to_string(),
+        message: "the conflicted path is not UTF-8".to_string(),
+    })?;
+    let output = run(
+        runner,
         "jj",
         cwd,
         &[
@@ -201,17 +269,16 @@ pub fn conflict_regions(cwd: &Path, revision: &str, path: &Path) -> usize {
             revision,
             path_text,
         ],
-    ) else {
-        return 0;
-    };
-    if !output.status.success() {
-        return 0;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
+    )?;
+    checked(
+        &format!("read conflict regions in {}", path.display()),
+        &output,
+    )?;
+    Ok(output
+        .stdout_text()
         .lines()
         .filter(|line| line.starts_with("<<<<<<<"))
-        .count()
+        .count())
 }
 
 fn parse_version(text: &str) -> Option<(u32, u32)> {
@@ -223,9 +290,9 @@ fn parse_version(text: &str) -> Option<(u32, u32)> {
 }
 
 /// Check the `jj` on PATH is present and new enough.
-pub fn probe(cwd: &Path) -> Result<(), Error> {
-    let output = run("jj", cwd, &["--version"])?;
-    if !output.status.success() {
+pub fn probe(runner: &dyn CommandRunner, cwd: &Path) -> Result<(), Error> {
+    let output = run(runner, "jj", cwd, &["--version"])?;
+    if !output.success() {
         return Err(Error::Backend {
             operation: "probe jj".to_string(),
             message: "the jj binary is not usable".to_string(),
@@ -251,8 +318,15 @@ pub fn probe(cwd: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::Duration;
 
     use tempfile::TempDir;
+
+    use crate::process::{CommandOutput, CommandRunner, SystemRunner};
+
+    fn runner() -> SystemRunner {
+        SystemRunner::with_budgets(Duration::from_secs(30), Duration::from_secs(60))
+    }
 
     fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
@@ -281,20 +355,22 @@ mod tests {
         let host = repository();
         let data = TempDir::new().expect("data");
         let root = data.path().join("project");
-        super::super::clone::ensure(&root, host.path()).expect("clone");
+        super::super::clone::ensure(&runner(), &root, host.path()).expect("clone");
 
-        let base = super::commit_id(&root, "@-").expect("commit id");
+        let base = super::commit_id(&runner(), &root, "@-").expect("commit id");
         assert_eq!(base.len(), 40, "{base}");
 
-        let tree = super::tree_id(&root, &base).expect("tree id");
+        let tree = super::tree_id(&runner(), &root, &base).expect("tree id");
         assert_eq!(tree.len(), 40, "{tree}");
 
         assert!(
-            super::conflicts(&root, &base).expect("clean").is_empty(),
+            super::conflicts(&runner(), &root, &base)
+                .expect("clean")
+                .is_empty(),
             "a clean revision has no conflicted paths"
         );
 
-        super::probe(&root).expect("the installed jj is new enough");
+        super::probe(&runner(), &root).expect("the installed jj is new enough");
     }
 
     #[test]
@@ -309,6 +385,32 @@ mod tests {
         assert_eq!(super::sides("2-sided conflict"), 2);
         assert_eq!(super::sides("3-sided conflict"), 3);
         assert_eq!(super::sides(""), 2);
+    }
+
+    struct Truncated;
+
+    impl CommandRunner for Truncated {
+        fn run(
+            &self,
+            _program: &str,
+            _args: &[String],
+            _env: Option<&std::collections::BTreeMap<String, String>>,
+            _cwd: Option<&Path>,
+        ) -> Result<CommandOutput, String> {
+            Ok(CommandOutput {
+                status: 0,
+                stdout: b"partial".to_vec(),
+                stdout_truncated: true,
+                ..CommandOutput::default()
+            })
+        }
+    }
+
+    #[test]
+    fn truncated_structured_output_is_rejected() {
+        let error = super::git(&Truncated, Path::new("."), &["rev-parse", "HEAD"])
+            .expect_err("partial facts are not parsed");
+        assert!(error.to_string().contains("truncated"), "{error}");
     }
 
     fn jj(dir: &Path, args: &[&str]) {
@@ -345,25 +447,25 @@ mod tests {
 
         std::fs::write(root.join("file.txt"), numbered("base")).expect("write");
         jj(root, &["describe", "-m", "base"]);
-        let base = super::commit_id(root, "@").expect("base id");
+        let base = super::commit_id(&runner(), root, "@").expect("base id");
 
         jj(root, &["new", &base, "-m", "theirs"]);
         std::fs::write(root.join("file.txt"), numbered("theirs")).expect("write");
-        let theirs = super::commit_id(root, "@").expect("theirs id");
+        let theirs = super::commit_id(&runner(), root, "@").expect("theirs id");
 
         jj(root, &["new", &base, "-m", "ours"]);
         std::fs::write(root.join("file.txt"), numbered("ours")).expect("write");
-        let ours = super::commit_id(root, "@").expect("ours id");
+        let ours = super::commit_id(&runner(), root, "@").expect("ours id");
 
         jj(root, &["new", &theirs, &ours, "-m", "merge"]);
-        let merge = super::commit_id(root, "@").expect("merge id");
+        let merge = super::commit_id(&runner(), root, "@").expect("merge id");
 
-        let conflicts = super::conflicts(root, &merge).expect("conflicts");
+        let conflicts = super::conflicts(&runner(), root, &merge).expect("conflicts");
         assert_eq!(conflicts.len(), 1, "{conflicts:?}");
         assert_eq!(conflicts[0].0, Path::new("file.txt"));
         assert_eq!(conflicts[0].1, 2, "both sides changed the same regions");
         assert_eq!(
-            super::conflict_regions(root, &merge, &conflicts[0].0),
+            super::conflict_regions(&runner(), root, &merge, &conflicts[0].0).expect("regions"),
             2,
             "each side rewrote two regions"
         );

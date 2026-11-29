@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::process::CommandRunner;
 use crate::vcs::Error;
+
+use super::ops;
 
 /// The clone for one project.
 pub fn root(slug: &str) -> PathBuf {
@@ -23,29 +26,22 @@ pub fn reconcile(root: &Path, sandbox: &str) -> PathBuf {
 }
 
 /// Create the clone from `host` when it is absent, and return its root.
-pub fn ensure(root: &Path, host: &Path) -> Result<(), Error> {
+pub fn ensure(runner: &dyn CommandRunner, root: &Path, host: &Path) -> Result<(), Error> {
     if root.join(".jj").is_dir() {
         return Ok(());
     }
     if let Some(parent) = root.parent() {
         std::fs::create_dir_all(parent).map_err(Error::Io)?;
     }
-    let output = std::process::Command::new("jj")
-        .args(["git", "clone"])
-        .arg(host)
-        .arg(root)
-        .output()
-        .map_err(|error| Error::Backend {
-            operation: "clone".to_string(),
-            message: format!("could not run jj: {error}"),
-        })?;
-    if !output.status.success() {
-        return Err(Error::Backend {
-            operation: "clone".to_string(),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    Ok(())
+    let host_text = host.to_str().ok_or_else(|| Error::Backend {
+        operation: "clone".to_string(),
+        message: "the host path is not UTF-8".to_string(),
+    })?;
+    let root_text = root.to_str().ok_or_else(|| Error::Backend {
+        operation: "clone".to_string(),
+        message: "the clone path is not UTF-8".to_string(),
+    })?;
+    ops::jj_ok(runner, host, &["git", "clone", host_text, root_text])
 }
 
 /// A held clone lock.
@@ -86,8 +82,15 @@ pub fn lock(root: &Path) -> Result<Lock, Error> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::Duration;
 
     use tempfile::TempDir;
+
+    use crate::process::SystemRunner;
+
+    fn runner() -> SystemRunner {
+        SystemRunner::with_budgets(Duration::from_secs(30), Duration::from_secs(60))
+    }
 
     fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
@@ -117,11 +120,11 @@ mod tests {
         let data = TempDir::new().expect("data");
         let root = data.path().join("project");
 
-        super::ensure(&root, host.path()).expect("clone");
+        super::ensure(&runner(), &root, host.path()).expect("clone");
         assert!(root.join(".jj").is_dir(), "the clone is a jj repo");
         assert!(root.join(".git").exists(), "and it is co-located");
 
-        super::ensure(&root, host.path()).expect("a second create reuses it");
+        super::ensure(&runner(), &root, host.path()).expect("a second create reuses it");
     }
 
     #[test]
@@ -137,7 +140,7 @@ mod tests {
         assert!(!path.starts_with(&root));
         assert!(!root.exists(), "the clone destination is still absent");
 
-        super::ensure(&root, host.path()).expect("clone while the guard is held");
+        super::ensure(&runner(), &root, host.path()).expect("clone while the guard is held");
         assert!(root.join(".jj").is_dir());
         assert!(root.join(".git").exists());
 

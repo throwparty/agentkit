@@ -97,7 +97,12 @@ pub fn archive(repo: &Repository, reference: &str) -> Result<Vec<u8>, SandboxErr
 
 /// Unpack an archive into `into`, refusing paths that escape it.
 pub fn unpack(bytes: &[u8], into: &Path) -> Result<(), SandboxError> {
-    let mut archive = tar::Archive::new(std::io::Cursor::new(bytes));
+    unpack_reader(&mut std::io::Cursor::new(bytes), into)
+}
+
+/// Unpack an archive from a stream without buffering the whole tar.
+pub fn unpack_reader(reader: &mut dyn std::io::Read, into: &Path) -> Result<(), SandboxError> {
+    let mut archive = tar::Archive::new(reader);
     archive.unpack(into).map_err(SandboxError::Io)
 }
 

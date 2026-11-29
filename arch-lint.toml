@@ -19,7 +19,7 @@ preset = "minimal"
 
 [[allow-dep]]
 from = "litterbox-prepare"
-to = ["litterbox-contract", "litterbox-kinds"]
+to = ["litterbox-contract", "litterbox-kinds", "litterbox-process"]
 doc = "adrs/2026-11-07-linux-bwrap-provider"
 
 [[allow-dep]]
@@ -68,7 +68,8 @@ to = [
   "litterbox-contract",
   "litterbox-shared",
   "litterbox-vcs",
-  "litterbox-vcs-git-common"
+  "litterbox-vcs-git-common",
+  "litterbox-process"
 ]
 doc = "adrs/2026-11-22-litterbox-jj-support"
 
@@ -512,3 +513,7 @@ paths = ["crates/agentkit-litterbox/src/compose.rs"]
 [[scopes]]
 name = "litterbox-shared"
 paths = ["crates/agentkit-litterbox/src/domain/**"]
+
+[[scopes]]
+name = "litterbox-process"
+paths = ["crates/agentkit-litterbox/src/process.rs"]

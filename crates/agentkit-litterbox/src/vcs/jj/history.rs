@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use crate::process::CommandRunner;
 use crate::vcs::{HistoryStep, Revision};
 
 use super::Error;
@@ -14,9 +15,14 @@ const MAX_OPERATIONS: usize = 10_000;
 /// jj records the repository view after every operation. The bookmark is
 /// resolved at each operation with `--at-op`; a run of equal values is one
 /// step. The scan is newest first and never writes.
-pub(super) fn read(root: &Path, branch: &str) -> Result<Vec<HistoryStep>, Error> {
+pub(super) fn read(
+    runner: &dyn CommandRunner,
+    root: &Path,
+    branch: &str,
+) -> Result<Vec<HistoryStep>, Error> {
     let template = r#"self.id() ++ "\t" ++ self.time().start().format("%s") ++ "\t" ++ self.description().first_line() ++ "\n""#;
     let log = ops::jj(
+        runner,
         root,
         &[
             "--ignore-working-copy",
@@ -58,6 +64,7 @@ pub(super) fn read(root: &Path, branch: &str) -> Result<Vec<HistoryStep>, Error>
         operations += 1;
         let time = time.parse::<i64>().unwrap_or(0);
         let value = ops::jj(
+            runner,
             root,
             &[
                 "--at-op",
