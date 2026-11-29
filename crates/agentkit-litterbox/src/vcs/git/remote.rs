@@ -15,7 +15,8 @@ pub fn install_remote(repo_path: &Path, bare_path: &Path) -> Result<(), SandboxE
 /// Attach `bare_path` to an open repository as `name`.
 ///
 /// Returns whether the remote was added. `Ok(false)` means the name already
-/// points at the same path; a name that points elsewhere is refused.
+/// points at the same path; a name that points at another Litterbox store is
+/// repointed, and any other URL is refused.
 pub fn install_remote_in(
     repo: &mut git2::Repository,
     name: &str,
@@ -25,7 +26,7 @@ pub fn install_remote_in(
 
     match repo.find_remote(name) {
         Ok(remote) => {
-            let existing = remote.url().unwrap_or("");
+            let existing = remote.url().unwrap_or("").to_string();
             if existing == bare_url {
                 let specs = remote.fetch_refspecs().map_err(|source| {
                     SandboxError::from(crate::vcs::git_common::GitError::Open { source })
@@ -43,6 +44,21 @@ pub fn install_remote_in(
                         })?;
                 }
                 Ok(false)
+            } else if crate::vcs::is_store_path(Path::new(&existing)) {
+                // The remote points at the other tool's store, left behind when
+                // the workspace changed tools. Litterbox created that URL, so
+                // repointing it is safe. The jj clone has no workspaces refs,
+                // so replace its fetch specs with this backend's.
+                drop(remote);
+                repo.remote_set_url(name, &bare_url).map_err(|source| {
+                    SandboxError::from(crate::vcs::git_common::GitError::Open { source })
+                })?;
+                replace_branch_refspec(repo.path(), name)?;
+                repo.remote_add_fetch(name, SANDBOX_REFSPEC)
+                    .map_err(|source| {
+                        SandboxError::from(crate::vcs::git_common::GitError::Open { source })
+                    })?;
+                Ok(true)
             } else {
                 Err(SandboxError::Config(format!(
                     "remote '{name}' already exists with URL '{existing}', cannot override with '{bare_url}'"
@@ -64,6 +80,30 @@ pub fn install_remote_in(
             source,
         })),
     }
+}
+
+/// Set the remote's only branch refspec, replacing whatever the other tool
+/// left behind.
+fn replace_branch_refspec(git_dir: &Path, name: &str) -> Result<(), SandboxError> {
+    let output = std::process::Command::new("git")
+        .arg("--git-dir")
+        .arg(git_dir)
+        .args([
+            "config",
+            "--replace-all",
+            &format!("remote.{name}.fetch"),
+            BRANCH_REFSPEC,
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(SandboxError::Vcs {
+            message: format!(
+                "could not repoint remote '{name}': {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        });
+    }
+    Ok(())
 }
 
 pub fn remove_remote(repo_path: &Path) -> Result<(), SandboxError> {
@@ -195,6 +235,54 @@ mod tests {
             .map(str::to_string)
             .collect();
 
+        assert!(
+            specs
+                .iter()
+                .any(|spec| spec == "+refs/heads/litterbox/*:refs/remotes/litterbox/*"),
+            "{specs:?}"
+        );
+        assert!(
+            specs
+                .iter()
+                .any(|spec| spec.contains("refs/litterbox/workspaces/*")),
+            "{specs:?}"
+        );
+    }
+
+    #[test]
+    fn install_remote_repoints_a_store_left_by_the_other_tool() {
+        let (tempdir, _repo) = init_repo();
+        let mut repo = Repository::open(tempdir.path()).expect("open repo");
+        let stale = agentkit_common::data_dir("litterbox")
+            .join("vcs")
+            .join("jj")
+            .join("agentkit-test");
+        repo.remote_with_fetch(
+            "litterbox",
+            stale.to_str().expect("utf8"),
+            "+refs/heads/*:refs/remotes/litterbox/*",
+        )
+        .expect("stale remote");
+        let bare_path = TempDir::new().expect("bare dir");
+
+        let added =
+            install_remote_in(&mut repo, "litterbox", bare_path.path()).expect("repoint the remote");
+        assert!(added, "a repointed remote reports a change");
+
+        let remote = repo.find_remote("litterbox").expect("remote");
+        assert_eq!(
+            remote.url().expect("url"),
+            bare_path.path().to_str().expect("utf8"),
+            "the stale store URL is replaced"
+        );
+        let specs: Vec<String> = remote
+            .fetch_refspecs()
+            .expect("specs")
+            .iter()
+            .filter_map(Result::ok)
+            .flatten()
+            .map(str::to_string)
+            .collect();
         assert!(
             specs
                 .iter()

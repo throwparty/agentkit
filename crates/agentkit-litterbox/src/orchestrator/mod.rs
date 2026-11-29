@@ -18,6 +18,7 @@ pub use bulk::PauseSummary;
 pub use history::{HistoryReport, HistoryRestore, RestoreFlags};
 pub use outcome::{DeleteGuards, Deletion, InspectionReport, Performed, Recovery, StagedMerge};
 pub use service::{
-    HostReport, HostRequirement, Listing, PausedPolicy, PlannedStep, Preflight, SandboxIo,
-    Sandboxes, preflight, preflight_host, resolve_project_slug,
+    HostReport, HostRequirement, Listing, PausedPolicy, PlannedStep, Preflight, RecordedSource,
+    SandboxIo, Sandboxes, preflight, preflight_host, recorded_tool, recorded_tool_in,
+    resolve_project_slug,
 };
