@@ -165,6 +165,13 @@ impl Sandboxes {
         }
     }
 
+    /// Select the source a test orchestrator serves.
+    #[cfg(test)]
+    pub fn with_source(mut self, source: RecordedSource) -> Self {
+        self.source = source;
+        self
+    }
+
     /// Set or clear the configured binding, for tests about the refusal paths.
     #[cfg(test)]
     pub fn with_binding(mut self, binding: Option<WorkspaceBinding>) -> Self {

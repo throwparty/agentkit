@@ -24,9 +24,8 @@ mod docs;
 mod error;
 
 use crate::config_loader;
-use crate::orchestrator::SandboxIo;
-use crate::orchestrator::Sandboxes;
 use crate::orchestrator::outcome::{Performed, Recovery, WorkspaceBlock};
+use crate::orchestrator::{RecordedSource, SandboxIo, Sandboxes};
 use crate::sandbox::contract::{Error, Execution, Forward};
 
 use docs::TOOL_DOCS;
@@ -107,9 +106,18 @@ pub struct SandboxStatusArgs {
     pub sandbox: String,
 }
 
+type RecordLookup = dyn Fn(&crate::config::Config, &str) -> Result<Option<RecordedSource>, crate::domain::SandboxError>
+    + Send
+    + Sync;
+type OpenRecorded = dyn Fn(crate::config::Config, RecordedSource) -> Result<Sandboxes, crate::domain::SandboxError>
+    + Send
+    + Sync;
+
 pub struct SandboxServer {
     tool_router: ToolRouter<Self>,
     startup: std::sync::OnceLock<Startup>,
+    record_lookup: std::sync::Arc<RecordLookup>,
+    open_recorded: std::sync::Arc<OpenRecorded>,
 }
 
 /// What the server reads once at startup.
@@ -148,7 +156,20 @@ impl SandboxServer {
         Self {
             tool_router: Self::tool_router(),
             startup: std::sync::OnceLock::new(),
+            record_lookup: std::sync::Arc::new(crate::orchestrator::recorded_tool),
+            open_recorded: std::sync::Arc::new(crate::compose::open_recorded),
         }
+    }
+
+    #[cfg(test)]
+    fn with_record_hooks(
+        mut self,
+        record_lookup: std::sync::Arc<RecordLookup>,
+        open_recorded: std::sync::Arc<OpenRecorded>,
+    ) -> Self {
+        self.record_lookup = record_lookup;
+        self.open_recorded = open_recorded;
+        self
     }
 
     /// The configuration and project, read once for the life of the server.
@@ -176,11 +197,11 @@ impl SandboxServer {
     /// configured tool without recomposing.
     fn project_for(&self, sandbox: &str) -> Result<Project<'_>, McpError> {
         let startup = self.startup()?;
-        match crate::orchestrator::recorded_tool(&startup.config, sandbox)
+        match (self.record_lookup)(&startup.config, sandbox)
             .map_err(|error| map_contract(error.into()))?
         {
             Some(recorded) if recorded.tool() != startup.project.tool() => {
-                let project = crate::compose::open_recorded(startup.config.clone(), recorded)
+                let project = (self.open_recorded)(startup.config.clone(), recorded)
                     .map_err(|error| map_contract(error.into()))?;
                 Ok(Project::Owned(Box::new(project)))
             }
@@ -1264,8 +1285,13 @@ fn parse_grep_output(output: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+    use crate::domain::ScmMode;
     use crate::orchestrator::Performed;
+    use crate::sandbox::selected::Selected;
+    use crate::testing::{TestBackend, TestVcs};
     use futures_util::future::BoxFuture;
+    use std::collections::HashMap;
     use std::fs;
     use std::io::Write;
     use std::sync::{Arc, Mutex};
@@ -1392,6 +1418,143 @@ mod tests {
             "control characters are escaped: {output}"
         );
         assert_eq!(error.code, McpError::internal_error("x", None).code);
+    }
+
+    fn test_project(config: Config, source: RecordedSource) -> Sandboxes {
+        let remote = !matches!(
+            &source,
+            RecordedSource::Git {
+                mode: ScmMode::Direct
+            }
+        );
+        let backend = Arc::new(TestBackend::new());
+        let selected = Selected::new("test", backend.clone()).with_lifecycle(backend);
+        Sandboxes::for_test(
+            config,
+            Arc::new(TestVcs::new()),
+            remote,
+            "project".to_string(),
+            PathBuf::from("unused-records"),
+            selected,
+        )
+        .with_source(source)
+    }
+
+    fn record_test_server(
+        startup_source: RecordedSource,
+        records: Vec<(&str, RecordedSource)>,
+    ) -> (SandboxServer, Arc<Mutex<Vec<RecordedSource>>>) {
+        let records = Arc::new(
+            records
+                .into_iter()
+                .map(|(name, source)| (name.to_string(), source))
+                .collect::<HashMap<_, _>>(),
+        );
+        let lookup_records = Arc::clone(&records);
+        let record_lookup: Arc<RecordLookup> =
+            Arc::new(move |_config, name| Ok(lookup_records.get(name).cloned()));
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let opened_by_opener = Arc::clone(&opened);
+        let open_recorded: Arc<OpenRecorded> = Arc::new(move |config, source| {
+            opened_by_opener
+                .lock()
+                .expect("opened sources")
+                .push(source.clone());
+            Ok(test_project(config, source))
+        });
+        let config = Config {
+            vcs_tool: Some(startup_source.tool().to_string()),
+            ..Config::default()
+        };
+        let project = test_project(config.clone(), startup_source);
+        let server = SandboxServer::new().with_record_hooks(record_lookup, open_recorded);
+        assert!(
+            server.startup.set(Startup { config, project }).is_ok(),
+            "test startup is installed once"
+        );
+        (server, opened)
+    }
+
+    #[test]
+    fn project_for_selects_records_through_the_real_server() {
+        struct Case {
+            description: &'static str,
+            startup: RecordedSource,
+            records: Vec<(&'static str, RecordedSource)>,
+            query: &'static str,
+            opened: Option<RecordedSource>,
+        }
+
+        let direct = || RecordedSource::Git {
+            mode: ScmMode::Direct,
+        };
+        let remote = || RecordedSource::Git {
+            mode: ScmMode::Remote,
+        };
+        let cases = vec![
+            Case {
+                description: "a missing record uses startup",
+                startup: direct(),
+                records: vec![],
+                query: "missing",
+                opened: None,
+            },
+            Case {
+                description: "a record matching startup does not recompose",
+                startup: direct(),
+                records: vec![("demo", direct())],
+                query: "demo",
+                opened: None,
+            },
+            Case {
+                description: "a cross-tool record recomposes",
+                startup: direct(),
+                records: vec![("demo", RecordedSource::Jj)],
+                query: "demo",
+                opened: Some(RecordedSource::Jj),
+            },
+            Case {
+                description: "multiple records can select the startup entry",
+                startup: direct(),
+                records: vec![("git", direct()), ("jj", RecordedSource::Jj)],
+                query: "git",
+                opened: None,
+            },
+            Case {
+                description: "multiple records can select the other entry",
+                startup: direct(),
+                records: vec![("git", direct()), ("jj", RecordedSource::Jj)],
+                query: "jj",
+                opened: Some(RecordedSource::Jj),
+            },
+            Case {
+                description: "a new name uses the complete startup source",
+                startup: remote(),
+                records: vec![("existing", RecordedSource::Jj)],
+                query: "new-name",
+                opened: None,
+            },
+        ];
+
+        for case in cases {
+            let (server, opened) = record_test_server(case.startup.clone(), case.records);
+            let project = server
+                .project_for(case.query)
+                .unwrap_or_else(|error| panic!("{}: {error}", case.description));
+            let selected = match &project {
+                Project::Borrowed(_) => None,
+                Project::Owned(_) => Some(project.source().clone()),
+            };
+            assert_eq!(selected, case.opened, "{}", case.description);
+            let expected_source = selected.as_ref().unwrap_or(&case.startup);
+            assert_eq!(project.source(), expected_source, "{}", case.description);
+            assert_eq!(
+                opened.lock().expect("opened sources").as_slice(),
+                case.opened.as_slice(),
+                "{}",
+                case.description
+            );
+        }
     }
 
     struct TestProvider {
