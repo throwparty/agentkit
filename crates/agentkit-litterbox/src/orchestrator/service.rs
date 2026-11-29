@@ -954,7 +954,7 @@ impl Sandboxes {
                 Ok(LoadedSandbox::Current(stored)) => {
                     listing.sources.insert(
                         stored.sandbox.name.clone(),
-                        source_state(&stored).to_string(),
+                        source_state(&stored, None).to_string(),
                     );
                     listing.sandboxes.push(stored.sandbox);
                 }
@@ -1671,21 +1671,15 @@ impl Sandboxes {
         let workspace = VcsWorkspace::from_branch(&stored.branch_name);
         let steps = self.vcs.history(&workspace).map_err(contract_error)?;
 
-        let resolving = stored.resolution.is_some();
         let conflicted = self
             .vcs
             .tip(&workspace)
             .ok()
             .and_then(|tip| self.vcs.conflicts(&tip).ok())
-            .is_some_and(|conflicts| !conflicts.is_empty());
-        let diverged = stored.merge.is_some() || conflicted;
-        let state = if resolving {
-            "resolving"
-        } else if diverged {
-            "diverged"
-        } else {
-            "clean"
-        };
+            .map(|conflicts| !conflicts.is_empty());
+        let state = source_state(&stored, conflicted);
+        let resolving = state == "resolving";
+        let diverged = state == "diverged";
         let sandbox_tip = self
             .vcs
             .sandbox_tip(&workspace)
@@ -2036,7 +2030,7 @@ impl Sandboxes {
                     branch: branch.as_str().to_string(),
                     sandbox: None,
                     ours,
-                    state: "resolving".to_string(),
+                    state: source_state(&stored, None).to_string(),
                     reason: None,
                     next: Some(self.absent_sandbox_next(&stored, Some(&branch))),
                     resolution: true,
@@ -2060,13 +2054,7 @@ impl Sandboxes {
         } else {
             self.vcs.conflicts(&branch).map_err(contract_error)?
         };
-        let state = if resolving {
-            "resolving"
-        } else if stored.merge.is_some() || !conflicts.is_empty() {
-            "diverged"
-        } else {
-            "clean"
-        };
+        let state = source_state(&stored, Some(!conflicts.is_empty()));
         let reason = if resolving {
             None
         } else if !conflicts.is_empty() {
@@ -4587,6 +4575,30 @@ mod seam_tests {
         assert_eq!(status.state, "resolving");
         assert_eq!(status.conflicts.len(), 1, "{:?}", status.conflicts);
         assert_eq!(status.conflicts[0].path, "file.txt");
+    }
+
+    #[tokio::test]
+    async fn observed_conflicts_diverge_reports_but_not_the_record_only_listing() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(TestVcs::new().with_conflicts(&["file.txt"]));
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs);
+        metadata_store::store_sandbox_at(records.path(), "demo", &record("demo", "test"))
+            .expect("store");
+
+        let report = sandboxes.report("demo").await.expect("report");
+        let history = sandboxes.history("demo").await.expect("history");
+        let status = sandboxes.source_status("demo").await.expect("status");
+        let listing = sandboxes.list().expect("list");
+
+        assert_eq!(report.state, "diverged");
+        assert_eq!(history.state, "diverged");
+        assert_eq!(status.state, "diverged");
+        assert_eq!(
+            listing.sources.get("demo").map(String::as_str),
+            Some("clean"),
+            "listing derives state from the record alone"
+        );
     }
 
     #[tokio::test]

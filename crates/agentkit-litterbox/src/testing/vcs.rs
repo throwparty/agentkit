@@ -725,11 +725,18 @@ impl Vcs for TestVcs {
 
     fn report(&self, _workspace: &Workspace) -> Result<Report, Error> {
         let state = self.state();
+        let conflicts = state
+            .conflicts_by_revision
+            .get(&state.tip)
+            .unwrap_or(&state.conflicts)
+            .iter()
+            .map(|conflict| conflict.path.clone())
+            .collect();
         Ok(Report {
             base: Revision::new(state.synced.clone()),
             branch: Revision::new(state.tip.clone()),
             sandbox: (!state.sandbox_absent).then(|| Revision::new(state.sandbox_tip.clone())),
-            conflicts: Vec::new(),
+            conflicts,
             worktree: None,
             reflog: None,
             next: None,
