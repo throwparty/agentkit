@@ -23,11 +23,14 @@ impl Deref for Report {
     }
 }
 
-/// The recorded source state, without inspecting the workspace.
-pub(super) fn source_state(stored: &StoredSandbox) -> &'static str {
+/// Resolve the source state from the record and an optional VCS conflict observation.
+///
+/// `None` keeps the result record-only. A resolution takes precedence over a
+/// held merge or observed conflict; either divergent condition precedes clean.
+pub(super) fn source_state(stored: &StoredSandbox, conflicted: Option<bool>) -> &'static str {
     if stored.resolution.is_some() {
         "resolving"
-    } else if stored.merge.is_some() {
+    } else if stored.merge.is_some() || conflicted.unwrap_or(false) {
         "diverged"
     } else {
         "clean"
@@ -36,15 +39,7 @@ pub(super) fn source_state(stored: &StoredSandbox) -> &'static str {
 
 /// Add the status fields that belong to the record, not the VCS.
 pub(super) fn finalize_report(report: VcsReport, stored: &StoredSandbox) -> Report {
-    let resolving = stored.resolution.is_some();
-    let state = if resolving {
-        "resolving"
-    } else if stored.merge.is_some() || !report.conflicts.is_empty() {
-        "diverged"
-    } else {
-        "clean"
-    }
-    .to_string();
+    let state = source_state(stored, Some(!report.conflicts.is_empty())).to_string();
     let ours = stored
         .resolution
         .as_ref()
@@ -62,14 +57,13 @@ mod tests {
 
     use serde_json::json;
 
-    use super::finalize_report;
-    use crate::metadata_store::{StoredResolution, StoredSandbox};
+    use super::{finalize_report, source_state};
+    use crate::metadata_store::{StoredMerge, StoredResolution, StoredSandbox};
     use crate::sandbox::contract::SandboxRecord;
     use crate::vcs::{Report as VcsReport, Revision};
 
-    #[test]
-    fn the_orchestrator_report_flattens_vcs_facts_and_adds_record_facts() {
-        let stored = StoredSandbox {
+    fn stored() -> StoredSandbox {
+        StoredSandbox {
             sandbox: SandboxRecord {
                 name: "demo".to_string(),
                 backend: "test".to_string(),
@@ -81,13 +75,55 @@ mod tests {
             binding: None,
             vcs: None,
             merge: None,
-            resolution: Some(StoredResolution {
-                synced: "base".to_string(),
-                ours: "ours".to_string(),
-                conflict: "conflict".to_string(),
-                theirs: "branch".to_string(),
-            }),
-        };
+            resolution: None,
+        }
+    }
+
+    fn merge() -> StoredMerge {
+        StoredMerge {
+            base: "base".to_string(),
+            ours: "ours".to_string(),
+            theirs: "branch".to_string(),
+        }
+    }
+
+    fn resolution() -> StoredResolution {
+        StoredResolution {
+            synced: "base".to_string(),
+            ours: "ours".to_string(),
+            conflict: "conflict".to_string(),
+            theirs: "branch".to_string(),
+        }
+    }
+
+    #[test]
+    fn source_state_prefers_resolution_then_divergence_then_clean() {
+        let mut stored = stored();
+        for conflicted in [None, Some(false)] {
+            assert_eq!(source_state(&stored, conflicted), "clean");
+        }
+        assert_eq!(source_state(&stored, Some(true)), "diverged");
+
+        stored.merge = Some(merge());
+        for conflicted in [None, Some(false), Some(true)] {
+            assert_eq!(source_state(&stored, conflicted), "diverged");
+        }
+
+        stored.merge = None;
+        assert_eq!(source_state(&stored, Some(true)), "diverged");
+        assert_eq!(source_state(&stored, Some(false)), "clean");
+
+        stored.merge = Some(merge());
+        stored.resolution = Some(resolution());
+        for conflicted in [None, Some(false), Some(true)] {
+            assert_eq!(source_state(&stored, conflicted), "resolving");
+        }
+    }
+
+    #[test]
+    fn the_orchestrator_report_flattens_vcs_facts_and_adds_record_facts() {
+        let mut stored = stored();
+        stored.resolution = Some(resolution());
         let report = finalize_report(
             VcsReport {
                 base: Revision::new("base"),
