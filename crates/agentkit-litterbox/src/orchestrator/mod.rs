@@ -10,9 +10,12 @@ pub mod lock;
 pub mod machine;
 pub mod outcome;
 pub mod reconcile;
+pub mod record;
+pub mod report;
 pub(crate) mod resolve;
 pub mod service;
 pub mod source;
+mod staging;
 
 pub use bulk::PauseSummary;
 pub use history::{HistoryReport, HistoryRestore, RestoreFlags};
