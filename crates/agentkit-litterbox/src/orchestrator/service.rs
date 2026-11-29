@@ -7,7 +7,7 @@ use crate::backends;
 use crate::config::Config;
 use crate::domain::SandboxError;
 use crate::metadata_store::{self, LoadedSandbox, StoredSandbox};
-use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags, WorkspaceOutcome};
+use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags};
 use crate::orchestrator::lock;
 use crate::orchestrator::outcome::{
     DeleteGuards, Deletion, InspectionReport, Performed, Recovery, SourceStatus, StagedMerge,
@@ -19,7 +19,8 @@ pub use crate::orchestrator::record::{
 pub use crate::orchestrator::report::Report;
 use crate::orchestrator::report::{finalize_report, source_state};
 use crate::orchestrator::resolve::{Resolved, Resolver};
-use crate::orchestrator::source::{Action, Merge, Workspace as WorkspaceAxis};
+use crate::orchestrator::restore::Restorer;
+use crate::orchestrator::source::Action;
 use crate::provision::StepOutcome;
 use crate::provision::kind::KindDescription;
 use crate::provision::prepare::{self, PrepareContext, PrepareError, SystemRunner};
@@ -30,7 +31,7 @@ use crate::sandbox::contract::{
 };
 use crate::sandbox::selected::Selected;
 use crate::vcs::{
-    Error as VcsError, Finished, HistoryStep, Report as VcsReport, Revision, Staged, Vcs,
+    Error as VcsError, Finished, Report as VcsReport, Revision, Staged, Vcs,
     Workspace as VcsWorkspace,
 };
 use futures_util::StreamExt;
@@ -1718,127 +1719,19 @@ impl Sandboxes {
         let _lock = lock::acquire(&self.records_dir, name).await?;
         let stored = self.stored(name)?;
         let selected = self.select_for(&stored.sandbox, "restore").await?;
-        let workspace = VcsWorkspace::from_branch(&stored.branch_name);
-
-        let steps = self.vcs.history(&workspace).map_err(contract_error)?;
-        let index = resolve_step(&steps, step)?;
-        let target = steps[index].revision.clone();
-
-        if !self
-            .vcs
-            .conflicts(&target)
-            .map_err(contract_error)?
-            .is_empty()
-        {
-            return Err(Error::Denied {
-                operation: "restore".to_string(),
-                reason: format!(
-                    "step {} is a conflicted commit; a restore would add another conflicted \
-                     commit",
-                    index + 1
-                ),
-            });
-        }
-
-        // Backend refusals that would only surface inside `restore` come
-        // first: `--discard-work` must not destroy the workspace before the
-        // operation is known to be possible.
-        self.vcs
-            .restore_preflight(&workspace, &target)
-            .map_err(contract_error)?;
-
-        let reconciler = Reconciler::new(&self.vcs, &stored, &selected, &self.records_dir);
-        let inspection = selected.core().inspect(&stored.sandbox).await?;
-        let live = matches!(inspection.status, SandboxStatus::Active);
-        let binding = stored.binding();
-        if binding == WorkspaceBinding::Copied && matches!(inspection.status, SandboxStatus::Paused)
-        {
-            // Resume only restarts compute. The old workspace would be
-            // snapshotted over the restored refs by the next command.
-            return Err(Error::Denied {
-                operation: "restore".to_string(),
-                reason: "the sandbox is paused; resume it before restoring so its workspace is \
-                         not left stale"
-                    .to_string(),
-            });
-        }
-        let staging = self.vcs.staging(&workspace);
-        // A copied workspace is only readable through running compute. When
-        // compute is absent or paused, skip the observation and the workspace
-        // write: repair materialises the restored revision from the refs.
-        let observed = if binding == WorkspaceBinding::Copied && !live {
-            None
-        } else {
-            Some(reconciler.state_with_workspace().await?)
-        };
-        let (state, workspace_tree) = match &observed {
-            Some((state, tree)) => (Some(*state), Some(tree.clone())),
-            None => (None, None),
-        };
-        let loses_work = match state {
-            Some(state) => {
-                state.merge != Merge::None
-                    || state.workspace == WorkspaceAxis::Dirty
-                    || staging.is_some()
-            }
-            None => {
-                stored.merge.is_some()
-                    || stored.resolution.is_some()
-                    || staging.is_some()
-                    || !matches!(inspection.status, SandboxStatus::Missing)
-            }
-        };
-
-        let mut hints = Vec::new();
-        if loses_work && !flags.discard_work {
-            hints.push("--discard-work");
-        }
-        if stored.resolution.is_some() && !flags.discard_resolution {
-            hints.push("--discard-resolution");
-        }
-        if !hints.is_empty() {
-            return Err(Error::Denied {
-                operation: "restore".to_string(),
-                reason: format!(
-                    "the restore would discard sandbox work or an open resolution; pass {}",
-                    hints.join(" and ")
-                ),
-            });
-        }
-
-        if flags.discard_work && staging.is_some() {
-            self.vcs.discard_stage(&workspace).map_err(contract_error)?;
-        }
-
-        let workspace_state = if binding == WorkspaceBinding::Copied && live {
-            let tree = workspace_tree.expect("observed while compute is live");
-            reconciler
-                .replace_workspace_from_tree(&target, &tree)
-                .await?;
-            WorkspaceOutcome::Replaced
-        } else if binding == WorkspaceBinding::Bound {
-            WorkspaceOutcome::UpdatedByVcs
-        } else {
-            WorkspaceOutcome::Deferred
-        };
-        let restored = self
-            .vcs
-            .restore(&workspace, &target)
-            .map_err(contract_error)?;
-
-        if stored.merge.is_some() || stored.resolution.is_some() {
-            let mut updated = stored.clone();
-            updated.merge = None;
-            updated.resolution = None;
-            metadata_store::store_sandbox_at(&self.records_dir, &updated.sandbox.name, &updated)?;
-        }
+        let restorer = Restorer::new(&self.vcs, &stored, &selected, &self.records_dir);
+        let target = restorer.resolve(step)?;
+        let preflight = restorer.preflight(&target, flags).await?;
+        let workspace = restorer.apply_workspace(&target, &preflight).await?;
+        let restored = restorer.restore_revision(&target)?;
+        restorer.finalise_record()?;
 
         Ok(HistoryRestore {
             sandbox: stored.sandbox.name,
-            target: target.as_str().to_string(),
+            target: target.revision.as_str().to_string(),
             revision: restored.revision.as_str().to_string(),
             created: restored.created,
-            workspace: workspace_state,
+            workspace,
         })
     }
 
@@ -2274,44 +2167,6 @@ impl From<VcsError> for SandboxError {
     }
 }
 
-/// Resolve a step number or a commit ID against the listed history.
-fn resolve_step(steps: &[HistoryStep], step: &str) -> Result<usize, Error> {
-    if let Ok(number) = step.parse::<usize>() {
-        if number == 0 || number > steps.len() {
-            return Err(Error::Denied {
-                operation: "restore".to_string(),
-                reason: format!(
-                    "step {number} is outside the {} steps the log has; run `litterbox history \
-                     <name>` and pass a step it lists",
-                    steps.len()
-                ),
-            });
-        }
-        return Ok(number - 1);
-    }
-
-    let matches: Vec<usize> = steps
-        .iter()
-        .enumerate()
-        .filter(|(_, candidate)| candidate.revision.as_str().starts_with(step))
-        .map(|(index, _)| index)
-        .collect();
-    match matches.as_slice() {
-        [index] => Ok(*index),
-        [] => Err(Error::Denied {
-            operation: "restore".to_string(),
-            reason: format!(
-                "commit '{step}' is not in the log; run `litterbox history <name>` and pass a \
-                 commit it lists"
-            ),
-        }),
-        _ => Err(Error::Denied {
-            operation: "restore".to_string(),
-            reason: format!("commit prefix '{step}' is ambiguous; use more characters"),
-        }),
-    }
-}
-
 pub(crate) fn contract_error(error: VcsError) -> Error {
     match error {
         VcsError::Exists { name } => Error::Conflict { name },
@@ -2633,54 +2488,6 @@ mod seam_tests {
         assert_eq!(
             vcs.restored(),
             vec![("branch".to_string(), "target".to_string())]
-        );
-    }
-
-    #[tokio::test]
-    async fn restoring_a_bound_sandbox_leaves_the_workspace_update_to_the_vcs() {
-        let records = TempDir::new().expect("records");
-        let bound_root = TempDir::new().expect("bound root");
-        let backend = Arc::new(TestBackend::new());
-        let vcs = Arc::new(
-            TestVcs::new()
-                .with_tip("branch")
-                .with_synced("branch")
-                .with_sandbox_tip("branch")
-                .with_bound_root(bound_root.path().to_path_buf())
-                .with_history(vec![
-                    HistoryStep {
-                        revision: Revision::new("branch"),
-                        time: 2,
-                        description: "current".to_string(),
-                        synced: false,
-                    },
-                    HistoryStep {
-                        revision: Revision::new("target"),
-                        time: 1,
-                        description: "older".to_string(),
-                        synced: false,
-                    },
-                ]),
-        );
-        let sandboxes = orchestrator_vcs(records.path(), backend, vcs.clone());
-        let mut stored = record("demo", "test");
-        stored.binding = Some(WorkspaceBinding::Bound);
-        stored.sandbox.data = toml::from_str("steps = []").expect("test backend data");
-        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
-
-        let restored = sandboxes
-            .restore("demo", "2", RestoreFlags::default())
-            .await
-            .expect("restore");
-
-        assert_eq!(restored.workspace, WorkspaceOutcome::UpdatedByVcs);
-        assert_eq!(
-            vcs.restored(),
-            vec![("branch".to_string(), "target".to_string())]
-        );
-        assert!(
-            vcs.deleted_calls().is_empty(),
-            "the VCS owns the bound workspace update"
         );
     }
 
