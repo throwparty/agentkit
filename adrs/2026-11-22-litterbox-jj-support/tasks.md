@@ -17,7 +17,7 @@ Add `[vcs] tool` to the configuration and read it in `compose::open`. With no se
 
 ### T-002: [x] Type the `[vcs.jj]` section
 
-Add `vcs::jj::config` with `JjVcsConfig { binding }`, `deny_unknown_fields`, and no `snapshot-mode`; a mode for jj is refused. Parse it only when jj is selected. `[vcs.git]` keeps its existing shape.
+Add `vcs::jj::config` with `JjVcsConfig { binding }`, `deny_unknown_fields`, and no `snapshot-mode`; a mode for jj is refused. Parse it only when jj is selected. `[vcs.git]` keeps its existing shape. `adrs/2026-11-24-keep-and-restore-sandbox-history` FR-001 later adds the optional `config` string to both sections.
 
 
 | Field | Value |
@@ -108,7 +108,7 @@ Implement the core of `JjVcs`: `capabilities` (Blocking, op_log true, Both, GitE
 
 ### T-009: [x] JjVcs: conflicts, report, stage, finish, discard
 
-Implement `conflicts` (`jj resolve --list -r <rev>`), `report`, `stage` (a workspace at `reconcile/<name>` running `jj new <synced>` + `jj restore --from <tip>` per side then `jj new <theirs'> <ours'>`), `finish` and `discard_stage`. `merge`, `resolve`, `abort`, `history` and `restore` stay `Unsupported`.
+Implement `conflicts` (`jj resolve --list -r <rev>`), `report`, `stage` (a workspace at `reconcile/<name>` running `jj new <synced>` + `jj restore --from <tip>` per side then `jj new <theirs'> <ours'>`), `finish` and `discard_stage`. `merge`, `resolve` and `abort` stay `Unsupported`. `adrs/2026-11-24-keep-and-restore-sandbox-history` later implements `history` and `restore`.
 
 
 | Field | Value |
