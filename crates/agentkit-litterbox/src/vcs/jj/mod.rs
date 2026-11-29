@@ -23,7 +23,6 @@ use crate::vcs::{
     HistoryStep, Merge, Prepared, Report, Restored, Revision, Staged, TreeId, Vcs, Workspace,
 };
 
-/// A jj-backed VCS.
 /// Held while a jj mutation runs: the in-process mutex plus the cross-process
 /// clone lock.
 struct Guard<'a> {
@@ -31,6 +30,7 @@ struct Guard<'a> {
     _file: clone::Lock,
 }
 
+/// A jj-backed VCS.
 pub struct JjVcs {
     root: PathBuf,
     #[allow(dead_code)]
