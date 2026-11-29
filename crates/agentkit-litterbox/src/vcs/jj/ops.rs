@@ -4,8 +4,6 @@
 //! speaks the command line. Facts come from templates and `rev-parse`, never
 //! from parsing a human display.
 
-#![allow(dead_code)] // wired into the operations in T-008
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -47,7 +45,6 @@ pub fn jj(cwd: &Path, args: &[&str]) -> Result<String, Error> {
 }
 
 /// Run a jj command and discard its stdout.
-#[allow(dead_code)] // wired into the operations in T-008
 pub fn jj_ok(cwd: &Path, args: &[&str]) -> Result<(), Error> {
     let output = run("jj", cwd, args)?;
     checked(&format!("jj {}", args.join(" ")), &output)
