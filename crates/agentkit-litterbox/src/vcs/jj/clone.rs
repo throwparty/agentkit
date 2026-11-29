@@ -125,6 +125,37 @@ mod tests {
     }
 
     #[test]
+    fn the_initial_clone_lock_is_a_held_sibling() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("project");
+        let path = data.path().join("project.litterbox.lock");
+
+        let guard = super::lock(&root).expect("lock");
+        assert!(path.is_file(), "the lock exists before the destination");
+        assert_eq!(path.parent(), root.parent());
+        assert!(!path.starts_with(&root));
+        assert!(!root.exists(), "the clone destination is still absent");
+
+        super::ensure(&root, host.path()).expect("clone while the guard is held");
+        assert!(root.join(".jj").is_dir());
+        assert!(root.join(".git").exists());
+
+        let competitor = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open the sibling lock");
+        assert!(
+            competitor.try_lock().is_err(),
+            "a competing guard cannot lock the held sibling"
+        );
+        drop(guard);
+        competitor
+            .try_lock()
+            .expect("the competitor acquires the released lock");
+    }
+
+    #[test]
     fn the_paths_are_keyed_by_slug_and_sandbox() {
         let root = super::root("project");
         assert!(root.ends_with("vcs/jj/project"));
