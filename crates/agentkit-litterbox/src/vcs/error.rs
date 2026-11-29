@@ -7,6 +7,14 @@ pub enum Error {
         /// The name that was addressed.
         name: String,
     },
+    /// A backend-owned workspace already occupies a path.
+    #[error("sandbox '{name}' already has a workspace at '{path}'", path = .path.display())]
+    WorkspaceExists {
+        /// The name that was addressed.
+        name: String,
+        /// The existing workspace that blocks the operation.
+        path: std::path::PathBuf,
+    },
     /// The branch or sandbox is gone.
     #[error("sandbox '{name}' not found")]
     NotFound {
