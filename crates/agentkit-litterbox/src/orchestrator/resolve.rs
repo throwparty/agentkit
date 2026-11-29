@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::metadata_store::{self, StoredResolution, StoredSandbox};
+use crate::metadata_store::{self, ResolutionPhase, StoredResolution, StoredSandbox};
 use crate::orchestrator::reconcile::Reconciler;
 use crate::orchestrator::service::contract_error;
 use crate::sandbox::contract::Error;
@@ -30,6 +30,9 @@ pub(crate) struct Resolved {
     pub(crate) dropped_from_theirs: Vec<PathBuf>,
 }
 
+#[cfg(test)]
+type RecordWriter<'a> = dyn Fn(&Path, &str, &StoredSandbox) -> Result<(), Error> + Send + Sync + 'a;
+
 /// The actions one sandbox's resolution can take.
 pub(crate) struct Resolver<'a> {
     vcs: &'a Arc<dyn Vcs>,
@@ -37,6 +40,8 @@ pub(crate) struct Resolver<'a> {
     selected: &'a Selected,
     records_dir: &'a Path,
     resolution: std::sync::Mutex<Option<StoredResolution>>,
+    #[cfg(test)]
+    record_writer: Option<&'a RecordWriter<'a>>,
 }
 
 impl<'a> Resolver<'a> {
@@ -53,7 +58,16 @@ impl<'a> Resolver<'a> {
             selected,
             records_dir,
             resolution: std::sync::Mutex::new(stored.resolution.clone()),
+            #[cfg(test)]
+            record_writer: None,
         }
+    }
+
+    /// Inject the per-instance record writer used by failure-resumption tests.
+    #[cfg(test)]
+    pub(crate) fn with_record_writer(mut self, writer: &'a RecordWriter<'a>) -> Self {
+        self.record_writer = Some(writer);
+        self
     }
 
     fn workspace(&self) -> Workspace {
@@ -75,6 +89,13 @@ impl<'a> Resolver<'a> {
     fn record(&self, resolution: Option<StoredResolution>) -> Result<(), Error> {
         let mut updated = self.stored.clone();
         updated.resolution = resolution.clone();
+        #[cfg(test)]
+        if let Some(writer) = self.record_writer {
+            writer(self.records_dir, &updated.sandbox.name, &updated)?;
+        } else {
+            metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)?;
+        }
+        #[cfg(not(test))]
         metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)?;
         *self
             .resolution
@@ -114,6 +135,9 @@ impl<'a> Resolver<'a> {
     /// the conflicts it has to settle.
     pub(crate) async fn begin(&self) -> Result<Resolved, Error> {
         if let Some(open) = self.resolution.lock().ok().and_then(|open| open.clone()) {
+            if open.phase == ResolutionPhase::Publishing {
+                return self.retry_publication(open).await;
+            }
             return Err(Error::failed(format!(
                 "a resolution is already open from {}",
                 open.synced
@@ -146,32 +170,59 @@ impl<'a> Resolver<'a> {
         if conflicts.is_empty() {
             // Nothing conflicted, so there is nothing to resolve: put the
             // workspace back the way it was rather than leaving a merge behind.
-            let restored = self
-                .vcs
+            self.vcs
                 .resolve_abandon(&workspace, &ours)
                 .map_err(contract_error)?;
-            if self.stored.binding() == WorkspaceBinding::Copied {
-                self.publish(&ours, &restored).await?;
-            }
             return Err(Error::failed(
                 "the branches merge without a conflict; there is nothing to resolve".to_string(),
             ));
         }
-        if self.stored.binding() == WorkspaceBinding::Copied {
-            self.publish(&ours, &begun.revision).await?;
-        }
-        self.record(Some(StoredResolution {
+        let open = StoredResolution {
+            phase: ResolutionPhase::Publishing,
             synced: synced.as_str().to_string(),
             ours: ours.as_str().to_string(),
             conflict: begun.revision.as_str().to_string(),
             theirs: branch.as_str().to_string(),
-        }))?;
+        };
+        self.record(Some(open.clone()))?;
+        self.complete_publication(open).await?;
         Ok(Resolved {
             synced,
             conflicts,
             dropped_from_ours: Vec::new(),
             dropped_from_theirs: Vec::new(),
         })
+    }
+
+    /// Retry the exact publication a durable Publishing record names.
+    async fn retry_publication(&self, open: StoredResolution) -> Result<Resolved, Error> {
+        let conflict = Revision::new(open.conflict.clone());
+        let synced = Revision::new(open.synced.clone());
+        let conflicts = self
+            .vcs
+            .conflicts_with_base(&conflict, Some(&synced))
+            .map_err(contract_error)?;
+        self.complete_publication(open).await?;
+        Ok(Resolved {
+            synced,
+            conflicts,
+            dropped_from_ours: Vec::new(),
+            dropped_from_theirs: Vec::new(),
+        })
+    }
+
+    /// Publish a recorded conflict, then make the editable phase durable.
+    async fn complete_publication(&self, mut open: StoredResolution) -> Result<(), Error> {
+        if self.stored.binding() == WorkspaceBinding::Copied {
+            self.publish(
+                &Revision::new(open.ours.clone()),
+                &Revision::new(open.conflict.clone()),
+            )
+            .await
+            .map_err(publication_error)?;
+        }
+        open.phase = ResolutionPhase::Resolving;
+        self.record(Some(open)).map_err(publication_error)
     }
 
     /// Write a revision into a copied sandbox's workspace.
@@ -186,6 +237,7 @@ impl<'a> Resolver<'a> {
     /// side, so the report names what is gone and the VCS verdict decides.
     pub(crate) fn finish(&self) -> Result<Resolved, Error> {
         let open = self.open()?;
+        refuse_while_publishing(Some(&open), "finish a resolution")?;
         let workspace = self.workspace();
         let revision = self
             .vcs
@@ -283,6 +335,29 @@ impl<'a> Resolver<'a> {
             dropped_from_theirs: Vec::new(),
         })
     }
+}
+
+fn publication_error(error: Error) -> Error {
+    Error::failed(format!(
+        "{error}; the Publishing resolution record was retained; retry \
+         `sandbox-reconcile begin` or `sandbox-reconcile abandon`"
+    ))
+}
+
+/// Keep unfinished publication away from ordinary workspace operations.
+pub(crate) fn refuse_while_publishing(
+    resolution: Option<&StoredResolution>,
+    operation: &str,
+) -> Result<(), Error> {
+    if resolution.is_some_and(|open| open.phase == ResolutionPhase::Publishing) {
+        return Err(Error::Denied {
+            operation: operation.to_string(),
+            reason: "conflict publication is incomplete; retry `sandbox-reconcile begin`, or \
+                     recover with `sandbox-reconcile abandon`, delete, or explicit restore"
+                .to_string(),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

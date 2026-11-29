@@ -1,18 +1,68 @@
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
 
-use crate::metadata_store::{self, LoadedSandbox, StoredSandbox};
+use crate::metadata_store::{
+    self, LoadedSandbox, ResolutionPhase, StoredResolution, StoredSandbox,
+};
 use crate::orchestrator::resolve::Resolver;
-use crate::sandbox::contract::{Backend, SandboxRecord, WorkspaceBinding};
+use crate::sandbox::contract::{Backend, Error, SandboxRecord, WorkspaceBinding};
 use crate::sandbox::selected::Selected;
-use crate::testing::TestBackend;
 use crate::testing::vcs::TestVcs;
+use crate::testing::{CallLog, FaultPoint, TestBackend};
 use crate::vcs::Vcs;
 
 fn selected() -> Selected {
     let core: Arc<dyn Backend> = Arc::new(TestBackend::new());
     Selected::new("test", core)
+}
+
+fn selected_with(backend: &Arc<TestBackend>) -> Selected {
+    Selected::new("test", backend.clone())
+}
+
+struct TestRecords {
+    calls: CallLog,
+    faults: Mutex<Vec<(Option<ResolutionPhase>, FaultPoint)>>,
+}
+
+impl TestRecords {
+    fn new(calls: CallLog) -> Self {
+        Self {
+            calls,
+            faults: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn fail_phase(&self, phase: Option<ResolutionPhase>, point: FaultPoint) {
+        self.faults
+            .lock()
+            .expect("record faults")
+            .push((phase, point));
+    }
+
+    fn take_fault(&self, phase: Option<ResolutionPhase>, point: FaultPoint) -> Result<(), Error> {
+        let mut faults = self.faults.lock().expect("record faults");
+        if let Some(index) = faults
+            .iter()
+            .position(|candidate| *candidate == (phase, point))
+        {
+            faults.remove(index);
+            return Err(Error::failed(format!(
+                "injected {point:?} metadata-store fault for {phase:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn store(&self, dir: &Path, name: &str, stored: &StoredSandbox) -> Result<(), Error> {
+        let phase = stored.resolution.as_ref().map(|open| open.phase);
+        self.calls.record(format!("record:{phase:?}"));
+        self.take_fault(phase, FaultPoint::Before)?;
+        metadata_store::store_sandbox_at(dir, name, stored)?;
+        self.take_fault(phase, FaultPoint::After)
+    }
 }
 
 fn current(loaded: LoadedSandbox) -> StoredSandbox {
@@ -30,7 +80,7 @@ fn stored() -> StoredSandbox {
             name: "demo".to_string(),
             backend: "test".to_string(),
             project_slug: "project".to_string(),
-            data: toml::Value::Table(toml::Table::new()),
+            data: toml::from_str("steps = []").expect("test backend data"),
         },
         branch_name: "litterbox/demo".to_string(),
         remote: false,
@@ -84,6 +134,196 @@ async fn begin_records_the_resolution_and_a_second_begin_is_refused() {
         .begin()
         .await;
     assert!(second.is_err(), "a second begin must fail");
+}
+
+#[tokio::test]
+async fn copied_publication_is_recorded_before_upload_and_made_resolving_after_it() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut stored = stored();
+    stored.binding = Some(WorkspaceBinding::Copied);
+    let calls = CallLog::default();
+    let backend = Arc::new(TestBackend::new().with_call_log(calls.clone()));
+    let selected = selected_with(&backend);
+    let test = Arc::new(
+        TestVcs::new()
+            .with_call_log(calls.clone())
+            .with_tip("branch-tip")
+            .with_sandbox_tip("sandbox-tip")
+            .with_synced("synced-revision")
+            .with_conflicts_for("resolution-revision", &["file.txt"]),
+    );
+    let vcs: Arc<dyn Vcs> = test.clone();
+    let records = TestRecords::new(calls.clone());
+    let writer = |dir: &Path, name: &str, stored: &StoredSandbox| records.store(dir, name, stored);
+
+    Resolver::new(&vcs, &stored, &selected, dir.path())
+        .with_record_writer(&writer)
+        .begin()
+        .await
+        .expect("begin publishes the recorded conflict");
+
+    let relevant: Vec<String> = calls
+        .entries()
+        .into_iter()
+        .filter(|call| {
+            call.starts_with("resolve-begin:")
+                || call.starts_with("record:")
+                || call.starts_with("materialise:")
+                || call.starts_with("upload:")
+        })
+        .collect();
+    assert_eq!(
+        relevant,
+        vec![
+            "resolve-begin:resolution-revision",
+            "record:Some(Publishing)",
+            "materialise:resolution-revision",
+            "upload:demo",
+            "record:Some(Resolving)",
+        ]
+    );
+    let reloaded = current(
+        metadata_store::load_sandbox_at(dir.path(), "demo")
+            .expect("load")
+            .expect("present"),
+    );
+    assert_eq!(
+        reloaded.resolution.expect("open").phase,
+        ResolutionPhase::Resolving
+    );
+}
+
+#[tokio::test]
+async fn publishing_begin_retries_the_same_merge_before_and_after_a_landed_upload() {
+    for point in [FaultPoint::Before, FaultPoint::After] {
+        let dir = TempDir::new().expect("tempdir");
+        let mut stored = stored();
+        stored.binding = Some(WorkspaceBinding::Copied);
+        let backend = Arc::new(TestBackend::new());
+        backend.fail_next_upload(point);
+        let selected = selected_with(&backend);
+        let test = Arc::new(
+            TestVcs::new()
+                .with_tip("branch-tip")
+                .with_sandbox_tip("sandbox-tip")
+                .with_synced("synced-revision")
+                .with_conflicts_for("resolution-revision", &["file.txt"]),
+        );
+        let vcs: Arc<dyn Vcs> = test.clone();
+
+        let error = Resolver::new(&vcs, &stored, &selected, dir.path())
+            .begin()
+            .await
+            .expect_err("the injected publication fault stops begin");
+        assert!(
+            error
+                .to_string()
+                .contains("retry `sandbox-reconcile begin`"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("abandon"), "{error}");
+        let reloaded = current(
+            metadata_store::load_sandbox_at(dir.path(), "demo")
+                .expect("load")
+                .expect("present"),
+        );
+        assert_eq!(
+            reloaded.resolution.as_ref().expect("Publishing").phase,
+            ResolutionPhase::Publishing
+        );
+
+        Resolver::new(&vcs, &reloaded, &selected, dir.path())
+            .begin()
+            .await
+            .expect("retry completes publication");
+        assert_eq!(
+            test.calls()
+                .entries()
+                .iter()
+                .filter(|call| call.starts_with("resolve-begin:"))
+                .count(),
+            1,
+            "retry does not recreate the merge at {point:?}"
+        );
+        assert!(
+            test.snapshots().is_empty(),
+            "retry does not snapshot at {point:?}"
+        );
+        assert_eq!(
+            backend
+                .calls()
+                .entries()
+                .iter()
+                .filter(|call| call.starts_with("upload:"))
+                .count(),
+            2,
+            "only the publication is retried at {point:?}"
+        );
+        let finished = current(
+            metadata_store::load_sandbox_at(dir.path(), "demo")
+                .expect("load")
+                .expect("present"),
+        );
+        assert_eq!(
+            finished.resolution.expect("open").phase,
+            ResolutionPhase::Resolving
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_phase_update_failure_retains_publishing_for_retry() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut stored = stored();
+    stored.binding = Some(WorkspaceBinding::Copied);
+    let backend = Arc::new(TestBackend::new());
+    let selected = selected_with(&backend);
+    let vcs: Arc<dyn Vcs> = Arc::new(
+        TestVcs::new()
+            .with_tip("branch-tip")
+            .with_sandbox_tip("sandbox-tip")
+            .with_synced("synced-revision")
+            .with_conflicts_for("resolution-revision", &["file.txt"]),
+    );
+    let records = TestRecords::new(CallLog::default());
+    records.fail_phase(Some(ResolutionPhase::Resolving), FaultPoint::Before);
+    let writer = |dir: &Path, name: &str, stored: &StoredSandbox| records.store(dir, name, stored);
+
+    let error = Resolver::new(&vcs, &stored, &selected, dir.path())
+        .with_record_writer(&writer)
+        .begin()
+        .await
+        .expect_err("the phase update fails after upload");
+    assert!(
+        error
+            .to_string()
+            .contains("retry `sandbox-reconcile begin`"),
+        "{error}"
+    );
+    let reloaded = current(
+        metadata_store::load_sandbox_at(dir.path(), "demo")
+            .expect("load")
+            .expect("present"),
+    );
+    assert_eq!(
+        reloaded.resolution.as_ref().expect("Publishing").phase,
+        ResolutionPhase::Publishing
+    );
+
+    Resolver::new(&vcs, &reloaded, &selected, dir.path())
+        .with_record_writer(&writer)
+        .begin()
+        .await
+        .expect("retry");
+    let resolved = current(
+        metadata_store::load_sandbox_at(dir.path(), "demo")
+            .expect("load")
+            .expect("present"),
+    );
+    assert_eq!(
+        resolved.resolution.expect("open").phase,
+        ResolutionPhase::Resolving
+    );
 }
 
 #[tokio::test]
@@ -188,6 +428,78 @@ async fn begin_without_a_conflict_reports_the_state() {
             .is_none(),
         "a failed begin writes no record"
     );
+}
+
+#[tokio::test]
+async fn copied_begin_without_a_conflict_does_not_rewrite_the_workspace() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut stored = stored();
+    stored.binding = Some(WorkspaceBinding::Copied);
+    let backend = Arc::new(TestBackend::new());
+    let selected = selected_with(&backend);
+    let test = Arc::new(
+        TestVcs::new()
+            .with_tip("branch-tip")
+            .with_sandbox_tip("sandbox-tip")
+            .with_synced("synced-revision"),
+    );
+    let vcs: Arc<dyn Vcs> = test.clone();
+
+    Resolver::new(&vcs, &stored, &selected, dir.path())
+        .begin()
+        .await
+        .expect_err("no conflict");
+
+    assert!(test.materialised().is_empty(), "no tree is staged");
+    assert!(
+        !backend
+            .calls()
+            .entries()
+            .iter()
+            .any(|call| call.starts_with("upload:")),
+        "the copied workspace is not uploaded or rewritten"
+    );
+    assert!(
+        metadata_store::load_sandbox_at(dir.path(), "demo")
+            .expect("load")
+            .is_none(),
+        "no resolution record is written"
+    );
+}
+
+#[tokio::test]
+async fn publishing_blocks_finish_and_abandon_remains_a_recovery_exit() {
+    let dir = TempDir::new().expect("tempdir");
+    let selected = selected();
+    let vcs: Arc<dyn Vcs> = Arc::new(TestVcs::new());
+    let mut stored = stored();
+    stored.resolution = Some(StoredResolution {
+        phase: ResolutionPhase::Publishing,
+        synced: "synced".to_string(),
+        ours: "ours".to_string(),
+        conflict: "conflict".to_string(),
+        theirs: "theirs".to_string(),
+    });
+    metadata_store::store_sandbox_at(dir.path(), "demo", &stored).expect("store");
+
+    let error = Resolver::new(&vcs, &stored, &selected, dir.path())
+        .finish()
+        .expect_err("finish is blocked during publication");
+    assert!(
+        error.to_string().contains("publication is incomplete"),
+        "{error}"
+    );
+
+    Resolver::new(&vcs, &stored, &selected, dir.path())
+        .abandon()
+        .await
+        .expect("abandon is allowed");
+    let reloaded = current(
+        metadata_store::load_sandbox_at(dir.path(), "demo")
+            .expect("load")
+            .expect("present"),
+    );
+    assert!(reloaded.resolution.is_none());
 }
 
 #[tokio::test]

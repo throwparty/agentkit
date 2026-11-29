@@ -80,13 +80,13 @@ An agent cannot resolve a conflict in the sandbox because the only tree it has i
 
 ### FR-001: The resolution context
 
-Beginning resolution materialises the conflicted revision into `/src` in place of the sandbox branch tree. For Git and for jj under `Copied` the backend writes the tree. For jj under `Bound` it creates a merge commit with `jj new` and the shared and sandbox revisions as parents. No second tree, second sandbox, or extra mount is created. Paths the snapshot filter ignores stay in place.
+Beginning resolution materialises the conflicted revision into `/src` in place of the sandbox branch tree. For Git and for jj under `Copied`, Litterbox first persists the complete resolution with phase `publishing`, then uploads the recorded conflict revision, then changes the phase to `resolving`. For jj under `Bound` it creates a merge commit with `jj new` and the shared and sandbox revisions as parents. No second tree, second sandbox, or extra mount is created. Paths the snapshot filter ignores stay in place. A begin that finds no conflict abandons the backend merge without uploading or rewriting a copied workspace.
 
 **Slug:** `resolution-context`
 
 ### FR-002: Beginning is a tool
 
-`sandbox-reconcile` gains an action. `begin` fails when the shared branch tip already carries a conflict, because that commit belongs to the user and Litterbox resolves only the merge it creates. Otherwise it snapshots the workspace, materialises the merge, and reports the revision it started from. It fails when a resolution is already open for the sandbox and names the revision of the open one.
+`sandbox-reconcile` gains an action. `begin` fails when the shared branch tip already carries a conflict, because that commit belongs to the user and Litterbox resolves only the merge it creates. Otherwise it snapshots the workspace, materialises the merge, and reports the revision it started from. When a `publishing` record is already present, `begin` retries the recorded conflict upload and phase update without snapshotting or recreating the merge. This retry also runs when the previous upload landed before its error was reported. It fails when a `resolving` resolution is already open for the sandbox and names the revision of the open one. Publication and phase-update failures retain the `publishing` record and name retrying `begin` or abandoning as the remedies.
 
 **Slug:** `begin-resolution`
 
@@ -110,7 +110,7 @@ Every MCP tool that mutates a sandbox appends the workspace block. While a resol
 
 ### FR-006: Finishing
 
-`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. When it does not, Litterbox performs the write. For a divergence, on either backend, it advances the shared branch to the revision under resolution with a compare-and-swap against the tip the plan read, then records that revision as `synced`; the revision descends from both tips, so no second commit is minted. The agent writes no ref.
+`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. When it does not, Litterbox performs the write. For a divergence, on either backend, it advances the shared branch to the revision under resolution with a compare-and-swap against the tip the plan read, then records that revision as `synced`; the revision descends from both tips, so no second commit is minted. The agent writes no ref. `finish` refuses a `publishing` record and directs the caller to retry `begin` or use a recovery exit.
 
 **Slug:** `finish-resolution`
 
@@ -152,13 +152,13 @@ Resolution tracks the revision it began from by position, through the ref it cam
 
 ### FR-013: Snapshots during resolution
 
-Tools that change `/src` still snapshot. During resolution the snapshot commits to the revision under resolution rather than to the shared branch, so the agent's edits are the resolution.
+Tools that change `/src` still snapshot during the `resolving` phase. The snapshot commits to the revision under resolution rather than to the shared branch, so the agent's edits are the resolution. Ordinary exec and snapshot operations refuse the `publishing` phase so they cannot observe or commit a partially published workspace. Abandon, guarded delete, and explicit restore remain recovery exits.
 
 **Slug:** `snapshot-during-resolution`
 
 ### FR-014: The open resolution
 
-An open resolution is recorded on the sandbox with the `synced` revision it began from and the sandbox branch tip it replaced. The record survives a restart, is cleared by `finish` and `abandon`, and is removed when the sandbox is deleted. The revision under resolution is read from the working copy on every operation and is never stored, because resolving rewrites it; the recorded sandbox tip is a parent of that revision and resolving never rewrites it.
+An open resolution is recorded on the sandbox with its phase, the `synced` revision it began from, the sandbox branch tip it replaced, the conflict revision, and the shared tip used for the final compare-and-swap. The phase is `publishing` until copied-workspace publication succeeds and `resolving` afterwards. A legacy record with no phase reads as `resolving` without rewriting the record. The record survives a restart, is cleared by `finish` and `abandon`, and is removed when the sandbox is deleted. While the phase is `resolving`, the revision under resolution is read from the working copy on every operation and is never stored, because resolving rewrites it; the recorded sandbox tip is a parent of that revision and resolving never rewrites it.
 
 **Slug:** `open-resolution`
 
@@ -248,7 +248,7 @@ Call every MCP tool involved in resolution and confirm no file, ref or directory
 
 ### EC-001: Beginning with no conflict
 
-Calling `begin` when the sandbox branch and the shared branch agree, or when they disagree without a merge conflict, fails and reports the state instead of materialising a tree.
+Calling `begin` when the sandbox branch and the shared branch agree, or when they disagree without a merge conflict, fails and reports the state instead of materialising a tree. The backend merge is abandoned, and a copied workspace is not uploaded or rewritten.
 
 **Slug:** `begin-without-conflict`
 ### EC-002: The branch moves during resolution
@@ -258,7 +258,7 @@ A `finish` against a branch tip the plan did not read is abandoned and replanned
 **Slug:** `branch-moves-during-resolution`
 ### EC-003: The agent stops mid-resolution
 
-A resolution left open across operations keeps reporting conflicted. Snapshots continue on the revision under resolution, and the shared branch stays where it was.
+A resolution left open across operations keeps reporting conflicted. During `resolving`, snapshots continue on the revision under resolution, and the shared branch stays where it was. During `publishing`, ordinary exec and snapshot operations refuse until `begin` retries publication or a recovery exit clears the record.
 
 **Slug:** `stalled-resolution`
 ### EC-004: Deleting during resolution
@@ -288,7 +288,7 @@ An add on both sides has no base. `read` reports the base as absent for that pat
 **Slug:** `no-base-side`
 ### EC-009: A second begin
 
-A second `begin` for a sandbox with an open resolution fails and names the revision of the open one. It does not overwrite the working copy.
+A second `begin` for a sandbox with a `resolving` resolution fails and names the revision of the open one. It does not overwrite the working copy. A `publishing` record instead makes `begin` retry only the recorded publication and phase update.
 
 **Slug:** `second-begin`
 
