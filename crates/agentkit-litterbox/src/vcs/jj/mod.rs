@@ -132,6 +132,45 @@ impl JjVcs {
         clone::workspace(&self.root, sandbox)
     }
 
+    /// Forget and remove staging state that cannot be a live merge. When the
+    /// sandbox list is supplied, staging for a deleted sandbox is also stale.
+    fn clean_staging(&self, sandboxes: Option<&[String]>) -> Result<(), Error> {
+        let dir = self.root.join("reconcile");
+        let registered = ops::workspaces(self.runner(), &self.root)?;
+        let mut active: std::collections::HashSet<String> = registered.iter().cloned().collect();
+        for name in &registered {
+            let Some(sandbox) = name.strip_suffix("-staging") else {
+                continue;
+            };
+            let path = clone::reconcile(&self.root, sandbox);
+            let outlived = sandboxes.is_some_and(|names| !names.iter().any(|name| name == sandbox));
+            if !path.is_dir() || outlived {
+                ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", name])?;
+                active.remove(name);
+            }
+        }
+
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(Error::Io(error)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(Error::Io)?;
+            let Ok(sandbox) = entry.file_name().into_string() else {
+                continue;
+            };
+            let registration = staging_name(&sandbox);
+            let outlived =
+                sandboxes.is_some_and(|names| !names.iter().any(|name| name == &sandbox));
+            if active.contains(&registration) && !outlived {
+                continue;
+            }
+            remove_path(&entry.path())?;
+        }
+        Ok(())
+    }
+
     fn write_synced(&self, sandbox: &str, revision: &str) -> Result<(), Error> {
         ops::git(
             self.runner(),
@@ -182,6 +221,23 @@ fn synced_ref(sandbox: &str) -> String {
 /// The saved sandbox revision, kept apart from the workspace's mutable `@`.
 fn sandbox_ref(sandbox: &str) -> String {
     format!("refs/litterbox/sandbox/{sandbox}")
+}
+
+fn staging_name(sandbox: &str) -> String {
+    format!("{sandbox}-staging")
+}
+
+fn remove_path(path: &Path) -> Result<(), Error> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(Error::Io(error)),
+    };
+    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+        std::fs::remove_dir_all(path).map_err(Error::Io)
+    } else {
+        std::fs::remove_file(path).map_err(Error::Io)
+    }
 }
 
 fn sandbox_of(workspace: &Workspace) -> &str {
@@ -791,6 +847,7 @@ impl Vcs for JjVcs {
             return Ok(());
         }
         let names = self.sandboxes()?;
+        self.clean_staging(Some(&names))?;
         let dir = self.root.join("workspaces");
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
@@ -1124,6 +1181,7 @@ impl Vcs for JjVcs {
     fn stage(&self, workspace: &Workspace) -> Result<Staged, Error> {
         let _guard = self.lock()?;
         let sandbox = sandbox_of(workspace);
+        self.clean_staging(None)?;
         let path = clone::reconcile(&self.root, sandbox);
         if path.exists() {
             return Err(Error::WorkspaceExists {
@@ -1137,7 +1195,7 @@ impl Vcs for JjVcs {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(Error::Io)?;
         }
-        let name = format!("{sandbox}-staging");
+        let name = staging_name(sandbox);
         let path_text = path.to_str().ok_or_else(|| Error::Backend {
             operation: "stage the merge".to_string(),
             message: "the staging path is not UTF-8".to_string(),
@@ -1218,7 +1276,7 @@ impl Vcs for JjVcs {
         let reference = format!("refs/heads/{}", workspace.branch().as_str());
         ops::git_update_ref(self.runner(), &self.root, &reference, &merged, tip.as_str())?;
         ops::jj_ok(self.runner(), &self.root, &["git", "import"])?;
-        let name = format!("{sandbox}-staging");
+        let name = staging_name(sandbox);
         let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", &name]);
         let _ = std::fs::remove_dir_all(&path);
         Ok(Finished::Landed {
@@ -1230,7 +1288,7 @@ impl Vcs for JjVcs {
         let _guard = self.lock()?;
         let sandbox = sandbox_of(workspace);
         let path = clone::reconcile(&self.root, sandbox);
-        let name = format!("{sandbox}-staging");
+        let name = staging_name(sandbox);
         let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", &name]);
         if path.is_dir() {
             let _ = std::fs::remove_dir_all(&path);
@@ -2140,6 +2198,69 @@ mod tests {
 
         vcs.discard_stage(&workspace).expect("discard");
         assert!(!super::clone::reconcile(&vcs.root, "demo").exists());
+
+        let removed = vcs.stage(&workspace).expect("stage again");
+        std::fs::remove_dir_all(&removed.path).expect("remove the staging directory");
+        let registrations = super::ops::workspaces(&runner(), &vcs.root).expect("workspaces");
+        assert!(registrations.contains(&super::staging_name("demo")));
+        let recovered = vcs
+            .stage(&workspace)
+            .expect("a removed staging directory is forgotten before staging");
+        assert!(recovered.path.is_dir());
+        vcs.discard_stage(&workspace).expect("discard recovered");
+
+        let orphan = super::clone::reconcile(&vcs.root, "demo");
+        std::fs::create_dir_all(&orphan).expect("physical orphan");
+        std::fs::write(orphan.join("orphan.txt"), "orphan").expect("orphan file");
+        let staged = vcs
+            .stage(&workspace)
+            .expect("an unregistered staging directory is removed");
+        assert!(!staged.path.join("orphan.txt").exists());
+        vcs.discard_stage(&workspace).expect("discard final stage");
+    }
+
+    #[test]
+    fn prune_removes_staging_that_outlived_its_sandbox() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let vcs =
+            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
+        let prepared = vcs.prepare("demo").expect("demo");
+        let workspace = prepared.workspace.clone();
+        vcs.prepare("other").expect("another live sandbox");
+
+        let staging = TempDir::new().expect("snapshot staging");
+        std::fs::write(staging.path().join("sandbox.txt"), "sandbox").expect("write");
+        vcs.snapshot(&workspace, staging.path(), "sandbox")
+            .expect("snapshot");
+        super::ops::jj_ok(
+            &runner(),
+            &vcs.root,
+            &["new", prepared.base.as_str(), "-m", "user"],
+        )
+        .expect("user commit");
+        super::ops::jj_ok(
+            &runner(),
+            &vcs.root,
+            &["bookmark", "set", "litterbox/demo", "-r", "@"],
+        )
+        .expect("user bookmark");
+        let staged = vcs.stage(&workspace).expect("stage");
+
+        vcs.delete_branch("demo").expect("delete the sandbox");
+        assert!(staged.path.is_dir(), "deletion leaves staging for prune");
+        vcs.prune().expect("prune outlived staging");
+
+        assert!(!staged.path.exists());
+        let registrations = super::ops::workspaces(&runner(), &vcs.root).expect("workspaces");
+        assert!(!registrations.contains(&super::staging_name("demo")));
+        assert!(vcs.root.join(".jj").is_dir(), "the other sandbox remains");
+        assert!(vcs.workspace("other").is_dir());
     }
 
     #[test]
