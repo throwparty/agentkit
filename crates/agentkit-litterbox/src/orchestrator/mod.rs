@@ -20,6 +20,7 @@ mod staging;
 pub use bulk::PauseSummary;
 pub use history::{HistoryReport, HistoryRestore, RestoreFlags};
 pub use outcome::{DeleteGuards, Deletion, InspectionReport, Performed, Recovery, StagedMerge};
+pub use report::Report;
 pub use service::{
     HostReport, HostRequirement, Listing, PausedPolicy, PlannedStep, Preflight, RecordedSource,
     SandboxIo, Sandboxes, preflight, preflight_host, recorded_tool, recorded_tool_in,
