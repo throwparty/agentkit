@@ -15,8 +15,20 @@ pub struct HistoryReport {
     pub next: Option<String>,
 }
 
+/// What restore did to the sandbox workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkspaceOutcome {
+    /// The copied workspace was replaced with the target tree.
+    Replaced,
+    /// The VCS updated the bound workspace with the restored refs.
+    UpdatedByVcs,
+    /// Repair will materialise the restored revision later.
+    Deferred,
+}
+
 /// The result of a restore.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryRestore {
     /// The sandbox.
     pub sandbox: String,
@@ -26,9 +38,8 @@ pub struct HistoryRestore {
     pub revision: String,
     /// Whether a new commit was created.
     pub created: bool,
-    /// What happened to the sandbox workspace: `replaced`, `updated by the
-    /// VCS`, or `deferred; repair will materialise the restored revision`.
-    pub workspace: String,
+    /// What happened to the sandbox workspace.
+    pub workspace: WorkspaceOutcome,
 }
 
 /// What a restore may discard.
@@ -38,4 +49,40 @@ pub struct RestoreFlags {
     pub discard_work: bool,
     /// Discard an open resolution.
     pub discard_resolution: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HistoryRestore, WorkspaceOutcome};
+
+    #[test]
+    fn restore_workspace_outcomes_have_stable_json_tokens() {
+        assert_eq!(
+            serde_json::to_value([
+                WorkspaceOutcome::Replaced,
+                WorkspaceOutcome::UpdatedByVcs,
+                WorkspaceOutcome::Deferred,
+            ])
+            .expect("serialise"),
+            serde_json::json!(["replaced", "updated-by-vcs", "deferred"])
+        );
+
+        let restored = HistoryRestore {
+            sandbox: "demo".to_string(),
+            target: "target".to_string(),
+            revision: "revision".to_string(),
+            created: true,
+            workspace: WorkspaceOutcome::UpdatedByVcs,
+        };
+        assert_eq!(
+            serde_json::to_value(restored).expect("serialise"),
+            serde_json::json!({
+                "sandbox": "demo",
+                "target": "target",
+                "revision": "revision",
+                "created": true,
+                "workspace": "updated-by-vcs"
+            })
+        );
+    }
 }
