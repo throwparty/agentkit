@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::config::Config;
 use crate::domain::{SandboxError, ScmMode};
-use crate::orchestrator::{Sandboxes, resolve_project_slug};
+use crate::orchestrator::{RecordedSource, Sandboxes, resolve_project_slug};
 use crate::vcs::git::{GitVcs, GitVcsConfig, VcsStore};
 use crate::vcs::jj::{JjVcs, JjVcsConfig};
 
@@ -90,12 +90,11 @@ fn open_existing_selected(
 ///
 /// The record, not the configured section, says whether the branch lives in a
 /// bare clone; a section written after the sandbox was created may disagree.
-fn git_mode(recorded: &crate::orchestrator::RecordedSource) -> Option<ScmMode> {
-    (recorded.tool == "git").then_some(if recorded.remote {
-        ScmMode::Remote
-    } else {
-        ScmMode::Direct
-    })
+fn git_mode(recorded: &RecordedSource) -> Option<ScmMode> {
+    match recorded {
+        RecordedSource::Git { mode } => Some(*mode),
+        RecordedSource::Jj | RecordedSource::Unsupported { .. } => None,
+    }
 }
 
 /// The tool this command uses: the record's when it names one, the
@@ -108,7 +107,7 @@ fn tool_for(
     name: Option<&str>,
 ) -> Result<String, SandboxError> {
     let tool = recorded
-        .map(|recorded| recorded.tool.clone())
+        .map(|recorded| recorded.tool().to_string())
         .or_else(|| config.vcs_tool.clone())
         .ok_or_else(|| {
             SandboxError::Config(
@@ -143,13 +142,17 @@ fn open_git_project_existing(
 ) -> Result<Sandboxes, SandboxError> {
     let git = git_settings(&config)?;
     let mode = mode.or(git.snapshot_mode).unwrap_or_default();
-    let remote = mode == ScmMode::Remote;
     let vcs = match mode {
         ScmMode::Direct => open_git(&config, project_slug, mode, None)?,
         ScmMode::Remote => open_git_bare_existing(&config, project_slug)?,
     };
 
-    Sandboxes::with_vcs(config, Arc::new(vcs), remote, git.binding)
+    Sandboxes::with_vcs(
+        config,
+        Arc::new(vcs),
+        RecordedSource::Git { mode },
+        git.binding,
+    )
 }
 
 /// Open the bare store as it is, without cloning or attaching it to the host.
@@ -190,7 +193,7 @@ fn open_jj_existing(config: Config, project_slug: &str) -> Result<Sandboxes, San
         .unwrap_or(toml::Value::Table(Default::default()));
     let jj = JjVcsConfig::from_section(&section).map_err(SandboxError::Config)?;
     let vcs = JjVcs::open(project_slug, jj.config)?;
-    Sandboxes::with_vcs(config, Arc::new(vcs), true, jj.binding)
+    Sandboxes::with_vcs(config, Arc::new(vcs), RecordedSource::Jj, jj.binding)
 }
 
 /// Build the orchestrator over the Git backend.
@@ -201,10 +204,14 @@ fn open_git_project(
 ) -> Result<Sandboxes, SandboxError> {
     let git = git_settings(&config)?;
     let mode = mode.or(git.snapshot_mode).unwrap_or_default();
-    let remote = mode == ScmMode::Remote;
     let vcs = open_git(&config, project_slug, mode, git.config.as_deref())?;
 
-    Sandboxes::with_vcs(config, Arc::new(vcs), remote, git.binding)
+    Sandboxes::with_vcs(
+        config,
+        Arc::new(vcs),
+        RecordedSource::Git { mode },
+        git.binding,
+    )
 }
 
 /// Build the orchestrator over the jj backend.
@@ -216,7 +223,7 @@ fn open_jj(config: Config, project_slug: &str) -> Result<Sandboxes, SandboxError
         .unwrap_or(toml::Value::Table(Default::default()));
     let jj = JjVcsConfig::from_section(&section).map_err(SandboxError::Config)?;
     let vcs = JjVcs::open(project_slug, jj.config)?;
-    Sandboxes::with_vcs(config, Arc::new(vcs), true, jj.binding)
+    Sandboxes::with_vcs(config, Arc::new(vcs), RecordedSource::Jj, jj.binding)
 }
 
 /// Git's section from the workspace's VCS settings.
@@ -278,7 +285,7 @@ mod tests {
 
     use crate::config::{Config, ProjectConfig};
     use crate::domain::ScmMode;
-    use crate::orchestrator::Sandboxes;
+    use crate::orchestrator::{RecordedSource, Sandboxes};
     use crate::sandbox::contract::WorkspaceBinding;
     use crate::sandbox::selected::Selected;
     use crate::testing::TestBackend;
@@ -525,10 +532,7 @@ mod tests {
         let recorded =
             crate::orchestrator::recorded_tool_in(records.path(), "demo").expect("record lookup");
 
-        assert_eq!(
-            recorded.as_ref().map(|recorded| recorded.tool.as_str()),
-            Some("jj")
-        );
+        assert_eq!(recorded.as_ref().map(RecordedSource::tool), Some("jj"));
         assert_eq!(
             super::tool_for(&mut config, recorded.as_ref(), Some("demo")).expect("tool"),
             "jj"
@@ -558,20 +562,24 @@ mod tests {
 
     #[test]
     fn a_git_record_selects_its_own_store_mode() {
-        let mode = |tool: &str, remote: bool| {
-            super::git_mode(&crate::orchestrator::RecordedSource {
-                tool: tool.to_string(),
-                remote,
-            })
-        };
-
-        assert_eq!(mode("git", true), Some(ScmMode::Remote));
         assert_eq!(
-            mode("git", false),
+            super::git_mode(&RecordedSource::Git {
+                mode: ScmMode::Remote,
+            }),
+            Some(ScmMode::Remote)
+        );
+        assert_eq!(
+            super::git_mode(&RecordedSource::Git {
+                mode: ScmMode::Direct,
+            }),
             Some(ScmMode::Direct),
             "the record, not the section, says where the branch lives"
         );
-        assert_eq!(mode("jj", false), None, "jj has one store");
+        assert_eq!(
+            super::git_mode(&RecordedSource::Jj),
+            None,
+            "jj has one store"
+        );
     }
 
     #[test]

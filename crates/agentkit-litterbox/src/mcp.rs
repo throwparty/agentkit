@@ -179,7 +179,7 @@ impl SandboxServer {
         match crate::orchestrator::recorded_tool(&startup.config, sandbox)
             .map_err(|error| map_contract(error.into()))?
         {
-            Some(recorded) if recorded.tool != startup.project.tool() => {
+            Some(recorded) if recorded.tool() != startup.project.tool() => {
                 let project = crate::compose::open_recorded(startup.config.clone(), recorded)
                     .map_err(|error| map_contract(error.into()))?;
                 Ok(Project::Owned(Box::new(project)))

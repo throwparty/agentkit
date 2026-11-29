@@ -44,8 +44,7 @@ const HOST_PREPARE_BUDGET: Duration = Duration::from_secs(30 * 60);
 pub struct Sandboxes {
     config: Config,
     pub(super) vcs: Arc<dyn Vcs>,
-    vcs_tool: String,
-    remote: bool,
+    source: RecordedSource,
     binding: Option<WorkspaceBinding>,
     pub(super) project_slug: String,
     records_dir: std::path::PathBuf,
@@ -84,18 +83,21 @@ impl Sandboxes {
     pub fn with_vcs(
         config: Config,
         vcs: Arc<dyn Vcs>,
-        remote: bool,
+        source: RecordedSource,
         binding: Option<WorkspaceBinding>,
     ) -> Result<Self, SandboxError> {
         let project_slug = resolve_project_slug(&config)?;
         let records_dir = metadata_store::directory(&project_slug);
 
-        let vcs_tool = config.vcs_tool.clone().unwrap_or_else(|| "git".to_string());
+        if let RecordedSource::Unsupported { tool } = &source {
+            return Err(SandboxError::Config(format!(
+                "the VCS tool '{tool}' has no backend; only `git` and `jj` are implemented"
+            )));
+        }
         Ok(Self {
             config,
             vcs,
-            vcs_tool,
-            remote,
+            source,
             binding,
             project_slug,
             records_dir,
@@ -114,7 +116,21 @@ impl Sandboxes {
 
     /// The VCS tool this orchestrator was built for.
     pub fn tool(&self) -> &str {
-        &self.vcs_tool
+        self.source.tool()
+    }
+
+    /// The complete source this orchestrator serves.
+    pub fn source(&self) -> &RecordedSource {
+        &self.source
+    }
+
+    /// Whether newly persisted Git branches live in the project's bare clone.
+    fn remote(&self) -> bool {
+        match &self.source {
+            RecordedSource::Git { mode } => *mode == crate::domain::ScmMode::Remote,
+            RecordedSource::Jj => true,
+            RecordedSource::Unsupported { .. } => false,
+        }
     }
 
     /// Build an orchestrator over an explicit record directory and backend,
@@ -132,11 +148,16 @@ impl Sandboxes {
         Self {
             config,
             vcs,
-            remote,
+            source: RecordedSource::Git {
+                mode: if remote {
+                    crate::domain::ScmMode::Remote
+                } else {
+                    crate::domain::ScmMode::Direct
+                },
+            },
             // Tests model a machine that configured its workspace; a test
             // about the missing key clears it with `with_binding`.
             binding: Some(WorkspaceBinding::Copied),
-            vcs_tool: "git".to_string(),
             project_slug,
             records_dir,
             fixed: Some(fixed),
@@ -179,7 +200,7 @@ impl Sandboxes {
                     "no workspace binding is configured; set `binding = 'copied'` or \
                      `binding = 'bound'` under [vcs.{}] in \
                      .agentkit/litterbox/config.local.toml",
-                    self.vcs_tool
+                    self.tool()
                 ),
             });
         };
@@ -191,7 +212,7 @@ impl Sandboxes {
                      set `binding = 'copied'` under [vcs.{}] in \
                      .agentkit/litterbox/config.local.toml, or select a VCS that binds",
                     binding.as_str(),
-                    self.vcs_tool
+                    self.tool()
                 ),
             });
         }
@@ -288,9 +309,9 @@ impl Sandboxes {
         let stored = StoredSandbox {
             sandbox: record.clone(),
             branch_name,
-            remote: self.remote,
+            remote: self.remote(),
             binding: Some(binding),
-            vcs: Some(self.vcs_tool.clone()),
+            vcs: Some(self.tool().to_string()),
             merge: None,
             resolution: None,
         };
@@ -1122,13 +1143,14 @@ impl Sandboxes {
     /// error rather than something to reinterpret with the wrong backend.
     fn ensure_tool(&self, stored: &StoredSandbox) -> Result<(), Error> {
         let tool = stored.vcs();
-        if tool == self.vcs_tool {
+        if tool == self.tool() {
             return Ok(());
         }
         Err(Error::failed(format!(
             "sandbox '{}' uses the {tool} VCS but this orchestrator serves {}; the backend is \
              selected from the record at composition, so this is a bug in the caller",
-            stored.sandbox.name, self.vcs_tool
+            stored.sandbox.name,
+            self.tool()
         )))
     }
 
@@ -2197,7 +2219,7 @@ mod seam_tests {
 
     use tempfile::TempDir;
 
-    use super::Sandboxes;
+    use super::{RecordedSource, Sandboxes};
     use crate::config::Config;
     use crate::metadata_store::{self, StoredSandbox};
     use crate::orchestrator::history::{RestoreFlags, WorkspaceOutcome};
@@ -3784,7 +3806,7 @@ mod seam_tests {
         let mut stored = current_record(records.path(), "demo");
         stored.vcs = Some("jj".to_string());
         metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
-        sandboxes.vcs_tool = "jj".to_string();
+        sandboxes.source = RecordedSource::Jj;
         backend.mark_missing("demo");
 
         let performed = sandboxes
@@ -4120,7 +4142,7 @@ mod seam_tests {
         let mut stored = current_record(records.path(), "demo");
         stored.vcs = Some("jj".to_string());
         metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
-        sandboxes.vcs_tool = "jj".to_string();
+        sandboxes.source = RecordedSource::Jj;
         vcs.forget_sandbox_branch();
 
         let status = sandboxes.source_status("demo").await.expect("status");
