@@ -16,6 +16,7 @@ use crate::orchestrator::reconcile::Reconciler;
 pub use crate::orchestrator::record::{
     RecordedSource, recorded_tool, recorded_tool_in, resolve_project_slug,
 };
+pub use crate::orchestrator::report::Report;
 use crate::orchestrator::report::{finalize_report, source_state};
 use crate::orchestrator::resolve::{Resolved, Resolver};
 use crate::orchestrator::source::{Action, Merge, Workspace as WorkspaceAxis};
@@ -29,7 +30,7 @@ use crate::sandbox::contract::{
 };
 use crate::sandbox::selected::Selected;
 use crate::vcs::{
-    Error as VcsError, Finished, HistoryStep, Report, Revision, Staged, Vcs,
+    Error as VcsError, Finished, HistoryStep, Report as VcsReport, Revision, Staged, Vcs,
     Workspace as VcsWorkspace,
 };
 use futures_util::StreamExt;
@@ -1862,11 +1863,9 @@ impl Sandboxes {
                 let base = self.vcs.synced(&workspace).map_err(contract_error)?;
                 let branch = self.vcs.tip(&workspace).map_err(contract_error)?;
                 Ok(finalize_report(
-                    Report {
+                    VcsReport {
                         base,
                         branch: branch.clone(),
-                        state: String::new(),
-                        ours: None,
                         sandbox: None,
                         conflicts: Vec::new(),
                         worktree: self.vcs.staging(&workspace),

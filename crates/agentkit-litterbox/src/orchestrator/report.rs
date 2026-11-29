@@ -1,5 +1,27 @@
+use std::ops::Deref;
+
 use crate::metadata_store::StoredSandbox;
-use crate::vcs::{Report, Revision};
+use crate::vcs::{Report as VcsReport, Revision};
+
+/// A host-side divergence report with the facts owned by the sandbox record.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Report {
+    /// The facts observed by the VCS backend.
+    #[serde(flatten)]
+    vcs: VcsReport,
+    /// `clean`, `diverged` or `resolving`, from the stored record and conflicts.
+    pub state: String,
+    /// The recorded sandbox revision when a resolution is open.
+    pub ours: Option<Revision>,
+}
+
+impl Deref for Report {
+    type Target = VcsReport;
+
+    fn deref(&self) -> &Self::Target {
+        &self.vcs
+    }
+}
 
 /// The recorded source state, without inspecting the workspace.
 pub(super) fn source_state(stored: &StoredSandbox) -> &'static str {
@@ -12,10 +34,10 @@ pub(super) fn source_state(stored: &StoredSandbox) -> &'static str {
     }
 }
 
-/// Fill the status fields that belong to the record, not the VCS.
-pub(super) fn finalize_report(mut report: Report, stored: &StoredSandbox) -> Report {
+/// Add the status fields that belong to the record, not the VCS.
+pub(super) fn finalize_report(report: VcsReport, stored: &StoredSandbox) -> Report {
     let resolving = stored.resolution.is_some();
-    report.state = if resolving {
+    let state = if resolving {
         "resolving"
     } else if stored.merge.is_some() || !report.conflicts.is_empty() {
         "diverged"
@@ -23,9 +45,76 @@ pub(super) fn finalize_report(mut report: Report, stored: &StoredSandbox) -> Rep
         "clean"
     }
     .to_string();
-    report.ours = stored
+    let ours = stored
         .resolution
         .as_ref()
         .map(|open| Revision::new(open.ours.clone()));
-    report
+    Report {
+        vcs: report,
+        state,
+        ours,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::json;
+
+    use super::finalize_report;
+    use crate::metadata_store::{StoredResolution, StoredSandbox};
+    use crate::sandbox::contract::SandboxRecord;
+    use crate::vcs::{Report as VcsReport, Revision};
+
+    #[test]
+    fn the_orchestrator_report_flattens_vcs_facts_and_adds_record_facts() {
+        let stored = StoredSandbox {
+            sandbox: SandboxRecord {
+                name: "demo".to_string(),
+                backend: "test".to_string(),
+                project_slug: "project".to_string(),
+                data: toml::Value::Table(Default::default()),
+            },
+            branch_name: "litterbox/demo".to_string(),
+            remote: false,
+            binding: None,
+            vcs: None,
+            merge: None,
+            resolution: Some(StoredResolution {
+                synced: "base".to_string(),
+                ours: "ours".to_string(),
+                conflict: "conflict".to_string(),
+                theirs: "branch".to_string(),
+            }),
+        };
+        let report = finalize_report(
+            VcsReport {
+                base: Revision::new("base"),
+                branch: Revision::new("branch"),
+                sandbox: None,
+                conflicts: vec![PathBuf::from("src/lib.rs")],
+                worktree: Some(PathBuf::from("/tmp/worktree")),
+                reflog: Some("refs/litterbox/reflog/demo".to_string()),
+                next: Some("recover the workspace".to_string()),
+            },
+            &stored,
+        );
+
+        assert_eq!(report.base.as_str(), "base");
+        assert_eq!(
+            serde_json::to_value(report).expect("serialize"),
+            json!({
+                "base": "base",
+                "branch": "branch",
+                "state": "resolving",
+                "ours": "ours",
+                "sandbox": null,
+                "conflicts": ["src/lib.rs"],
+                "worktree": "/tmp/worktree",
+                "reflog": "refs/litterbox/reflog/demo",
+                "next": "recover the workspace"
+            })
+        );
+    }
 }
