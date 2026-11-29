@@ -6,7 +6,7 @@ use crate::config_loader;
 use crate::mcp;
 use crate::orchestrator::{
     DeleteGuards, HostReport, InspectionReport, PlannedStep, Preflight, RestoreFlags, Sandboxes,
-    StagedMerge, preflight_host,
+    StagedMerge, WorkspaceOutcome, preflight_host,
 };
 use crate::sandbox::contract::{
     ContributionSupport, Error, ProvisioningClass, SandboxStatus, StoreView,
@@ -530,8 +530,19 @@ async fn handle_restore(
         println!("commit   none (the tree already matched)");
         println!("head     {}", result.revision);
     }
-    println!("workspace {}", result.workspace);
+    println!(
+        "workspace {}",
+        restore_workspace_explanation(result.workspace)
+    );
     ExitCode::from(0)
+}
+
+fn restore_workspace_explanation(outcome: WorkspaceOutcome) -> &'static str {
+    match outcome {
+        WorkspaceOutcome::Replaced => "replaced",
+        WorkspaceOutcome::UpdatedByVcs => "updated by the VCS",
+        WorkspaceOutcome::Deferred => "deferred; repair will materialise the restored revision",
+    }
 }
 
 /// Format Unix seconds as UTC, without adding a date library.
@@ -1473,10 +1484,11 @@ mod tests {
     use super::{
         DoctorError, DoctorReport, DoctorState, DoctorStep, build_doctor_report, doctor_exit_code,
         doctor_failure_report, listing_failed, remote_fetch_command, render_backends,
-        render_doctor, shell_exit_code, utc_time,
+        render_doctor, restore_workspace_explanation, shell_exit_code, utc_time,
     };
     use crate::backends;
     use crate::config::{Config, ProjectConfig};
+    use crate::orchestrator::WorkspaceOutcome;
     use crate::sandbox::contract::{
         ContributionSort, ContributionSupport, Error, ProvisionStep, ProvisioningClass,
         SandboxStatus, StoreView,
@@ -1501,6 +1513,22 @@ mod tests {
             remote_fetch_command("git", "litterbox"),
             "git fetch litterbox '+refs/heads/litterbox/*:refs/remotes/litterbox/*' \
              '+refs/litterbox/workspaces/*:refs/remotes/litterbox/workspaces/*'"
+        );
+    }
+
+    #[test]
+    fn restore_explanations_stay_at_the_text_boundary() {
+        assert_eq!(
+            restore_workspace_explanation(WorkspaceOutcome::Replaced),
+            "replaced"
+        );
+        assert_eq!(
+            restore_workspace_explanation(WorkspaceOutcome::UpdatedByVcs),
+            "updated by the VCS"
+        );
+        assert_eq!(
+            restore_workspace_explanation(WorkspaceOutcome::Deferred),
+            "deferred; repair will materialise the restored revision"
         );
     }
 

@@ -7,7 +7,7 @@ use crate::backends;
 use crate::config::Config;
 use crate::domain::SandboxError;
 use crate::metadata_store::{self, LoadedSandbox, StoredSandbox};
-use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags};
+use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags, WorkspaceOutcome};
 use crate::orchestrator::lock;
 use crate::orchestrator::outcome::{
     DeleteGuards, Deletion, InspectionReport, Performed, Recovery, SourceStatus, StagedMerge,
@@ -1815,11 +1815,11 @@ impl Sandboxes {
             reconciler
                 .replace_workspace_from_tree(&target, &tree)
                 .await?;
-            "replaced".to_string()
+            WorkspaceOutcome::Replaced
         } else if binding == WorkspaceBinding::Bound {
-            "updated by the VCS".to_string()
+            WorkspaceOutcome::UpdatedByVcs
         } else {
-            "deferred; repair will materialise the restored revision".to_string()
+            WorkspaceOutcome::Deferred
         };
         let restored = self
             .vcs
@@ -2345,7 +2345,7 @@ mod seam_tests {
     use super::Sandboxes;
     use crate::config::Config;
     use crate::metadata_store::{self, StoredSandbox};
-    use crate::orchestrator::history::RestoreFlags;
+    use crate::orchestrator::history::{RestoreFlags, WorkspaceOutcome};
     use crate::orchestrator::outcome::DeleteGuards;
     use crate::sandbox::contract::{
         Backend, BindingSupport, Error, ProvisionStep, ProvisioningClass, ResolvedStep,
@@ -2505,6 +2505,7 @@ mod seam_tests {
             .expect("restore");
         assert_eq!(restored.target, "target");
         assert_eq!(restored.revision, "target");
+        assert_eq!(restored.workspace, WorkspaceOutcome::Replaced);
         assert_eq!(
             vcs.restored(),
             vec![("branch".to_string(), "target".to_string())]
@@ -2628,14 +2629,58 @@ mod seam_tests {
 
         assert_eq!(restored.target, "target");
         assert_eq!(restored.revision, "target");
-        assert!(
-            restored.workspace.contains("repair"),
-            "the result names the deferred workspace: {}",
-            restored.workspace
-        );
+        assert_eq!(restored.workspace, WorkspaceOutcome::Deferred);
         assert_eq!(
             vcs.restored(),
             vec![("branch".to_string(), "target".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn restoring_a_bound_sandbox_leaves_the_workspace_update_to_the_vcs() {
+        let records = TempDir::new().expect("records");
+        let bound_root = TempDir::new().expect("bound root");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("branch")
+                .with_bound_root(bound_root.path().to_path_buf())
+                .with_history(vec![
+                    HistoryStep {
+                        revision: Revision::new("branch"),
+                        time: 2,
+                        description: "current".to_string(),
+                        synced: false,
+                    },
+                    HistoryStep {
+                        revision: Revision::new("target"),
+                        time: 1,
+                        description: "older".to_string(),
+                        synced: false,
+                    },
+                ]),
+        );
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs.clone());
+        let mut stored = record("demo", "test");
+        stored.binding = Some(WorkspaceBinding::Bound);
+        stored.sandbox.data = toml::from_str("steps = []").expect("test backend data");
+        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
+
+        let restored = sandboxes
+            .restore("demo", "2", RestoreFlags::default())
+            .await
+            .expect("restore");
+
+        assert_eq!(restored.workspace, WorkspaceOutcome::UpdatedByVcs);
+        assert_eq!(
+            vcs.restored(),
+            vec![("branch".to_string(), "target".to_string())]
+        );
+        assert!(
+            vcs.deleted_calls().is_empty(),
+            "the VCS owns the bound workspace update"
         );
     }
 

@@ -18,7 +18,7 @@ pub mod source;
 mod staging;
 
 pub use bulk::PauseSummary;
-pub use history::{HistoryReport, HistoryRestore, RestoreFlags};
+pub use history::{HistoryReport, HistoryRestore, RestoreFlags, WorkspaceOutcome};
 pub use outcome::{DeleteGuards, Deletion, InspectionReport, Performed, Recovery, StagedMerge};
 pub use report::Report;
 pub use service::{
