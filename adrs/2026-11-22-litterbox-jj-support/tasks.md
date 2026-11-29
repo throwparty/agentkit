@@ -121,7 +121,7 @@ Implement `conflicts` (`jj resolve --list -r <rev>`), `report`, `stage` (a works
 
 ### T-010: [x] JjVcs: removal and exposure
 
-Implement `state_path` (the clone's `.git`), `expose` (git remote add in the user's checkout), `delete_branch` (forget the workspace, delete the bookmark), `prune` (stale workspaces and an empty clone) and `sandboxes` (the `litterbox/*` bookmarks, never `default`).
+Implement `state_path` (the clone root), `expose` (git remote add the clone root in the user's checkout), `delete_branch` (forget the workspace, delete the bookmark), `prune` (stale workspaces and an empty clone) and `sandboxes` (the `litterbox/*` bookmarks, never `default`).
 
 
 | Field | Value |
