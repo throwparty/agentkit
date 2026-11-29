@@ -54,35 +54,39 @@ pub fn open_recorded(
     open_selected(config, Some(recorded), None)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VcsTool {
+    Git,
+    Jj,
+}
+
 fn open_selected(
-    mut config: Config,
-    recorded: Option<crate::orchestrator::RecordedSource>,
+    config: Config,
+    recorded: Option<RecordedSource>,
     name: Option<&str>,
 ) -> Result<Sandboxes, SandboxError> {
     let project_slug = resolve_project_slug(&config)?;
-    let tool = tool_for(&mut config, recorded.as_ref(), name)?;
+    let tool = tool_for(&config, recorded.as_ref(), name)?;
     let mode = recorded.as_ref().and_then(git_mode);
 
-    match tool.as_str() {
-        "jj" => open_jj(config, &project_slug),
-        "git" => open_git_project(config, &project_slug, mode),
-        _ => unreachable!("tool_for accepts only git and jj"),
+    match tool {
+        VcsTool::Jj => open_jj(config, &project_slug),
+        VcsTool::Git => open_git_project(config, &project_slug, mode),
     }
 }
 
 fn open_existing_selected(
-    mut config: Config,
-    recorded: Option<crate::orchestrator::RecordedSource>,
+    config: Config,
+    recorded: Option<RecordedSource>,
     name: Option<&str>,
 ) -> Result<Sandboxes, SandboxError> {
     let project_slug = resolve_project_slug(&config)?;
-    let tool = tool_for(&mut config, recorded.as_ref(), name)?;
+    let tool = tool_for(&config, recorded.as_ref(), name)?;
     let mode = recorded.as_ref().and_then(git_mode);
 
-    match tool.as_str() {
-        "jj" => open_jj_existing(config, &project_slug),
-        "git" => open_git_project_existing(config, &project_slug, mode),
-        _ => unreachable!("tool_for accepts only git and jj"),
+    match tool {
+        VcsTool::Jj => open_jj_existing(config, &project_slug),
+        VcsTool::Git => open_git_project_existing(config, &project_slug, mode),
     }
 }
 
@@ -102,13 +106,13 @@ fn git_mode(recorded: &RecordedSource) -> Option<ScmMode> {
 ///
 /// A tool with no backend is refused rather than served by the other one.
 fn tool_for(
-    config: &mut Config,
-    recorded: Option<&crate::orchestrator::RecordedSource>,
+    config: &Config,
+    recorded: Option<&RecordedSource>,
     name: Option<&str>,
-) -> Result<String, SandboxError> {
+) -> Result<VcsTool, SandboxError> {
     let tool = recorded
-        .map(|recorded| recorded.tool().to_string())
-        .or_else(|| config.vcs_tool.clone())
+        .map(RecordedSource::tool)
+        .or(config.vcs_tool.as_deref())
         .ok_or_else(|| {
             SandboxError::Config(
                 "no VCS is selected; set `tool = 'git'` or `tool = 'jj'` under [vcs] in \
@@ -117,21 +121,20 @@ fn tool_for(
             )
         })?;
 
-    if tool != "git" && tool != "jj" {
-        let subject = match name {
-            Some(name) => format!("sandbox '{name}' records the VCS tool '{tool}'"),
-            None => format!("the VCS tool '{tool}'"),
-        };
-        return Err(SandboxError::Config(format!(
-            "{subject}, which has no backend; only `git` and `jj` are implemented. \
-             Rewrite the record's `vcs` field, or add a backend for `[vcs.{tool}]`"
-        )));
+    match tool {
+        "git" => Ok(VcsTool::Git),
+        "jj" => Ok(VcsTool::Jj),
+        tool => {
+            let subject = match name {
+                Some(name) => format!("sandbox '{name}' records the VCS tool '{tool}'"),
+                None => format!("the VCS tool '{tool}'"),
+            };
+            Err(SandboxError::Config(format!(
+                "{subject}, which has no backend; only `git` and `jj` are implemented. \
+                 Rewrite the record's `vcs` field, or add a backend for `[vcs.{tool}]`"
+            )))
+        }
     }
-
-    // The orchestrator checks the record against the tool it was built for, so
-    // a record's tool must become the selected one.
-    config.vcs_tool = Some(tool.clone());
-    Ok(tool)
 }
 
 /// Build the orchestrator over the Git backend's existing store.
@@ -520,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_tool_wins_over_the_selection() {
+    fn a_recorded_tool_wins_without_mutating_the_selection() {
         let records = TempDir::new().expect("records");
         crate::metadata_store::store_sandbox_at(
             records.path(),
@@ -528,19 +531,19 @@ mod tests {
             &stored("demo", Some("jj")),
         )
         .expect("store");
-        let mut config = selected_config("git");
+        let config = selected_config("git");
         let recorded =
             crate::orchestrator::recorded_tool_in(records.path(), "demo").expect("record lookup");
 
         assert_eq!(recorded.as_ref().map(RecordedSource::tool), Some("jj"));
         assert_eq!(
-            super::tool_for(&mut config, recorded.as_ref(), Some("demo")).expect("tool"),
-            "jj"
+            super::tool_for(&config, recorded.as_ref(), Some("demo")).expect("tool"),
+            super::VcsTool::Jj
         );
         assert_eq!(
             config.vcs_tool.as_deref(),
-            Some("jj"),
-            "the orchestrator is built for the record's tool"
+            Some("git"),
+            "selection is a pure lookup"
         );
     }
 
@@ -549,13 +552,13 @@ mod tests {
         let records = TempDir::new().expect("records");
         crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored("demo", None))
             .expect("store");
-        let mut config = selected_config("jj");
+        let config = selected_config("jj");
 
         let recorded =
             crate::orchestrator::recorded_tool_in(records.path(), "demo").expect("record lookup");
         assert_eq!(
-            super::tool_for(&mut config, recorded.as_ref(), Some("demo")).expect("tool"),
-            "git",
+            super::tool_for(&config, recorded.as_ref(), Some("demo")).expect("tool"),
+            super::VcsTool::Git,
             "an absent field reads as git, not as the selection"
         );
     }
@@ -585,14 +588,14 @@ mod tests {
     #[test]
     fn a_name_without_a_record_uses_the_selection() {
         let records = TempDir::new().expect("records");
-        let mut config = selected_config("jj");
+        let config = selected_config("jj");
 
         let recorded =
             crate::orchestrator::recorded_tool_in(records.path(), "absent").expect("record lookup");
         assert_eq!(recorded, None);
         assert_eq!(
-            super::tool_for(&mut config, recorded.as_ref(), Some("absent")).expect("tool"),
-            "jj"
+            super::tool_for(&config, recorded.as_ref(), Some("absent")).expect("tool"),
+            super::VcsTool::Jj
         );
     }
 
@@ -605,16 +608,18 @@ mod tests {
             &stored("demo", Some("hg")),
         )
         .expect("store");
-        let mut config = selected_config("git");
+        let config = selected_config("git");
 
         let recorded =
             crate::orchestrator::recorded_tool_in(records.path(), "demo").expect("record lookup");
-        let error = super::tool_for(&mut config, recorded.as_ref(), Some("demo"))
+        let error = super::tool_for(&config, recorded.as_ref(), Some("demo"))
             .expect_err("no backend for hg");
-        let message = error.to_string();
-        assert!(message.contains("demo"), "{message}");
-        assert!(message.contains("hg"), "{message}");
-        assert!(message.contains("[vcs.hg]"), "{message}");
+        assert_eq!(
+            error.to_string(),
+            "Configuration error: sandbox 'demo' records the VCS tool 'hg', which has no \
+             backend; only `git` and `jj` are implemented. Rewrite the record's `vcs` field, or \
+             add a backend for `[vcs.hg]`"
+        );
         assert_eq!(
             config.vcs_tool.as_deref(),
             Some("git"),
@@ -624,15 +629,23 @@ mod tests {
 
     #[test]
     fn a_selected_tool_without_a_backend_is_refused() {
-        let mut config = selected_config("svn");
-        let error = super::tool_for(&mut config, None, None).expect_err("no backend for svn");
-        assert!(error.to_string().contains("svn"), "{error}");
+        let config = selected_config("svn");
+        let error = super::tool_for(&config, None, None).expect_err("no backend for svn");
+        assert_eq!(
+            error.to_string(),
+            "Configuration error: the VCS tool 'svn', which has no backend; only `git` and `jj` \
+             are implemented. Rewrite the record's `vcs` field, or add a backend for `[vcs.svn]`"
+        );
     }
 
     #[test]
     fn no_record_and_no_selection_names_the_file() {
-        let mut config = Config::default();
-        let error = super::tool_for(&mut config, None, Some("demo")).expect_err("no selection");
-        assert!(error.to_string().contains("config.local.toml"), "{error}");
+        let config = Config::default();
+        let error = super::tool_for(&config, None, Some("demo")).expect_err("no selection");
+        assert_eq!(
+            error.to_string(),
+            "Configuration error: no VCS is selected; set `tool = 'git'` or `tool = 'jj'` under \
+             [vcs] in .agentkit/litterbox/config.local.toml"
+        );
     }
 }
