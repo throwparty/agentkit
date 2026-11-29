@@ -2,8 +2,8 @@
 //!
 //! The orchestrator names this module and nothing below it. Revisions and trees
 //! are opaque: a backend decides what they contain, and no backend type appears
-//! in a signature here. Implementations live in [`crate::vcs::git`] and, later,
-//! `crate::vcs::jj`.
+//! in a signature here. Implementations live in [`crate::vcs::git`] and
+//! [`crate::vcs::jj`].
 
 mod capabilities;
 mod conflict;
