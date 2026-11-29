@@ -108,6 +108,11 @@ impl Sandboxes {
         self.binding
     }
 
+    /// The VCS tool this orchestrator was built for.
+    pub fn tool(&self) -> &str {
+        &self.vcs_tool
+    }
+
     /// Build an orchestrator over an explicit record directory and backend,
     /// so its rollback and refusal paths can be tested without a repository
     /// or a daemon.
@@ -948,20 +953,11 @@ impl Sandboxes {
             seen.insert(entry.name.clone());
             match entry.loaded {
                 Ok(LoadedSandbox::Current(stored)) => {
-                    if stored.vcs() == self.vcs_tool {
-                        listing.sources.insert(
-                            stored.sandbox.name.clone(),
-                            source_state(&stored).to_string(),
-                        );
-                        listing.sandboxes.push(stored.sandbox);
-                    } else {
-                        listing.corrupt.push(format!(
-                            "{}: uses the {} VCS, not {}",
-                            entry.name,
-                            stored.vcs(),
-                            self.vcs_tool
-                        ));
-                    }
+                    listing.sources.insert(
+                        stored.sandbox.name.clone(),
+                        source_state(&stored).to_string(),
+                    );
+                    listing.sandboxes.push(stored.sandbox);
                 }
                 Ok(LoadedSandbox::Corrupt { path, reason }) => {
                     listing
@@ -1130,9 +1126,8 @@ impl Sandboxes {
             return Ok(());
         }
         Err(Error::failed(format!(
-            "sandbox '{}' uses the {tool} VCS but this workspace selects {}; \
-             set `tool = '{tool}'` under [vcs] in \
-             .agentkit/litterbox/config.local.toml to operate on it",
+            "sandbox '{}' uses the {tool} VCS but this orchestrator serves {}; the backend is \
+             selected from the record at composition, so this is a bug in the caller",
             stored.sandbox.name, self.vcs_tool
         )))
     }
@@ -1337,6 +1332,37 @@ fn source_state(stored: &StoredSandbox) -> &'static str {
 /// trusted: a value the slug rules would change is refused, naming the setting.
 pub fn resolve_project_slug(config: &Config) -> Result<String, SandboxError> {
     Ok(format!("{}-{}", base_slug(config)?, namespace_suffix()))
+}
+
+/// The backend a record names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedSource {
+    /// The VCS tool that owns the sandbox's source.
+    pub tool: String,
+    /// Whether the Git branch lives in a bare clone rather than the host
+    /// repository.
+    pub remote: bool,
+}
+
+/// The backend a named sandbox records, when the record can be read.
+///
+/// A missing or unreadable record is not an error here: the orchestrator
+/// reports it with its own remedy once it is built.
+pub fn recorded_tool(config: &Config, name: &str) -> Option<RecordedSource> {
+    let project_slug = resolve_project_slug(config).ok()?;
+    let dir = metadata_store::directory(&project_slug);
+    recorded_tool_in(&dir, name)
+}
+
+/// The backend a record names, read from an explicit directory.
+pub fn recorded_tool_in(dir: &Path, name: &str) -> Option<RecordedSource> {
+    match metadata_store::load_sandbox_at(dir, name) {
+        Ok(Some(metadata_store::LoadedSandbox::Current(stored))) => Some(RecordedSource {
+            tool: stored.vcs().to_string(),
+            remote: stored.remote,
+        }),
+        _ => None,
+    }
 }
 
 /// Why a step that runs project code is refused when the project has no consent.
@@ -3836,7 +3862,7 @@ mod seam_tests {
     }
 
     #[tokio::test]
-    async fn a_record_from_another_tool_is_refused_and_listed() {
+    async fn a_record_from_another_tool_is_listed_and_refused_directly() {
         let dir = scratch();
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
@@ -3849,16 +3875,23 @@ mod seam_tests {
 
         let listing = sandboxes.list().expect("list");
         assert!(
-            listing.corrupt.iter().any(|line| line.contains("jj")),
-            "the mismatch is reported: {:?}",
+            listing.sandboxes.iter().any(|record| record.name == "demo"),
+            "another tool's record is listed: {:?}",
+            listing.sandboxes
+        );
+        assert_eq!(listing.sources.get("demo").map(String::as_str), Some("clean"));
+        assert!(
+            !listing.corrupt.iter().any(|line| line.contains("jj")),
+            "the tool is not corrupt: {:?}",
             listing.corrupt
         );
 
+        // Composition selects the record's tool before the orchestrator is
+        // built; reaching this guard means the caller built the wrong one.
         let error = sandboxes.inspect("demo").await.expect_err("wrong tool");
         let message = error.to_string();
         assert!(message.contains("jj"), "{message}");
         assert!(message.contains("git"), "{message}");
-        assert!(message.contains("config.local.toml"), "{message}");
     }
 
     #[tokio::test]

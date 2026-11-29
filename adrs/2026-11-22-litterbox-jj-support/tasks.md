@@ -41,14 +41,14 @@ Add `StoredSandbox.vcs: Option<String>` with `serde(default)` and an accessor th
 | Depends On |  |
 | References | recorded-tool,legacy-record |
 
-### T-004: [x] Refuse a record this process cannot serve
+### T-004: [x] Select the backend from the record
 
-In `orchestrator/service.rs`, refuse every source operation when a record's `vcs` differs from the selected tool, before any VCS call; `list` reports it with the reason. Make the binding misconfiguration message name the selected tool's section instead of hardcoding `[vcs.git]`.
+In `compose`, read the record's `vcs` for a command that names a sandbox and open that tool; keep `[vcs] tool` for commands that name none. In `orchestrator/service.rs`, refuse a record whose tool names no backend rather than serving it with the other one, and make `list` report every record. Make the binding misconfiguration message name the selected tool's section instead of hardcoding `[vcs.git]`.
 
 
 | Field | Value |
 |-------|-------|
-| Success Criteria | A jj record under a Git process refuses with an error naming both tools and the file; `list` reports the mismatch; the binding message names `[vcs.jj]` when jj is selected. |
+| Success Criteria | A Git record under a jj selection (and the reverse) runs `status`, `delete` and `restore` with its own backend; `list` reports records of both tools; a record naming an unknown tool is refused with the tool and its section; the binding message names `[vcs.jj]` when jj is selected. |
 | Complexity | 🟡 Medium |
 | Effort | 2-3h |
 | Depends On | T-001,T-003 |

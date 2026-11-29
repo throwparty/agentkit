@@ -117,11 +117,11 @@ Records which tool owns a sandbox.
 StoredSandbox gains vcs: Option<String> with serde(default); the accessor reads an absent field as git. Create writes it; repair preserves it. FR-003 and EC-001.
 
 
-### orchestrator (mismatch and binding message)
+### orchestrator (record selection and binding message)
 
-Refuses records another tool owns.
+Serves each record with its own tool.
 
-service.rs refuses, before any VCS call, an operation on a record whose vcs differs from the selected tool, and list reports it. The binding misconfiguration message names the selected tool's section rather than hardcoding [vcs.git]. FR-004.
+The composition point reads a named sandbox's record and opens the tool it names; `[vcs] tool` governs commands that name none. service.rs refuses a record whose tool names no backend instead of serving it with the other one, and list reports every record. The binding misconfiguration message names the selected tool's section rather than hardcoding [vcs.git]. FR-004.
 
 
 ### orchestrator/reconcile (conflicted-tip hold)

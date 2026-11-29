@@ -109,7 +109,31 @@ pub struct SandboxStatusArgs {
 
 pub struct SandboxServer {
     tool_router: ToolRouter<Self>,
-    project: std::sync::OnceLock<Sandboxes>,
+    startup: std::sync::OnceLock<Startup>,
+}
+
+/// What the server reads once at startup.
+struct Startup {
+    config: crate::config::Config,
+    project: Sandboxes,
+}
+
+/// The orchestrator for one tool call: the startup one, or another the
+/// record's tool requires.
+enum Project<'a> {
+    Borrowed(&'a Sandboxes),
+    Owned(Box<Sandboxes>),
+}
+
+impl std::ops::Deref for Project<'_> {
+    type Target = Sandboxes;
+
+    fn deref(&self) -> &Sandboxes {
+        match self {
+            Project::Borrowed(project) => project,
+            Project::Owned(project) => project,
+        }
+    }
 }
 
 impl Default for SandboxServer {
@@ -123,22 +147,43 @@ impl SandboxServer {
     pub fn new() -> Self {
         Self {
             tool_router: Self::tool_router(),
-            project: std::sync::OnceLock::new(),
+            startup: std::sync::OnceLock::new(),
         }
     }
 
-    /// The project, built once for the life of the server.
-    fn project(&self) -> Result<&Sandboxes, McpError> {
-        if let Some(project) = self.project.get() {
-            return Ok(project);
+    /// The configuration and project, read once for the life of the server.
+    fn startup(&self) -> Result<&Startup, McpError> {
+        if let Some(startup) = self.startup.get() {
+            return Ok(startup);
         }
-        let project = build_project()?;
-        let _ = self.project.set(project);
+        let startup = build_project()?;
+        let _ = self.startup.set(startup);
         tracing::info!(
             "the MCP server reads project and local configuration and consent once at startup; \
              restart it after changing either file"
         );
-        Ok(self.project.get().expect("just set"))
+        Ok(self.startup.get().expect("just set"))
+    }
+
+    /// The project, built once for the life of the server.
+    fn project(&self) -> Result<&Sandboxes, McpError> {
+        Ok(&self.startup()?.project)
+    }
+
+    /// The orchestrator for a named sandbox.
+    ///
+    /// Its record selects the backend; the startup project serves the
+    /// configured tool without recomposing.
+    fn project_for(&self, sandbox: &str) -> Result<Project<'_>, McpError> {
+        let startup = self.startup()?;
+        match crate::orchestrator::recorded_tool(&startup.config, sandbox) {
+            Some(recorded) if recorded.tool != startup.project.tool() => {
+                let project = crate::compose::open_recorded(startup.config.clone(), recorded)
+                    .map_err(|error| map_contract(error.into()))?;
+                Ok(Project::Owned(Box::new(project)))
+            }
+            _ => Ok(Project::Borrowed(&startup.project)),
+        }
     }
 
     #[tool(
@@ -174,7 +219,7 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<SandboxPortsArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.sandbox)?;
         let forwarded_ports = project
             .forwards(&args.sandbox)
             .await
@@ -196,7 +241,7 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<SandboxStatusArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.sandbox)?;
         let status = project
             .source_status(&args.sandbox)
             .await
@@ -214,7 +259,7 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<SandboxReconcileArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.sandbox)?;
         let action = args.action.clone().unwrap_or_else(|| "begin".to_string());
         let performed = match action.as_str() {
             "begin" => project.begin_resolution(&args.sandbox).await,
@@ -256,7 +301,7 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<ReadArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.sandbox)?;
         if let Some(side) = &args.side {
             let content = project
                 .read_side(&args.sandbox, &args.path, side)
@@ -266,7 +311,7 @@ impl SandboxServer {
             return Ok(CallToolResult::success(vec![ContentBlock::text(slice)]));
         }
         let performed =
-            read_in_sandbox(project, &args.sandbox, &args.path, args.offset, args.limit)
+            read_in_sandbox(&*project, &args.sandbox, &args.path, args.offset, args.limit)
                 .await
                 .map_err(ToolError::into_mcp)?;
         let block = performed.block();
@@ -282,8 +327,8 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<WriteArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
-        let performed = write_in_sandbox(project, &args.sandbox, &args.path, &args.content)
+        let project = self.project_for(&args.sandbox)?;
+        let performed = write_in_sandbox(&*project, &args.sandbox, &args.path, &args.content)
             .await
             .map_err(ToolError::into_mcp)?;
         let snapshot_error = performed.recording_error().map(str::to_string);
@@ -299,8 +344,8 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<PatchArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
-        let performed = patch_in_sandbox(project, &args.sandbox, &args.path, &args.diff)
+        let project = self.project_for(&args.sandbox)?;
+        let performed = patch_in_sandbox(&*project, &args.sandbox, &args.path, &args.diff)
             .await
             .map_err(ToolError::into_mcp)?;
         let snapshot_error = performed.recording_error().map(str::to_string);
@@ -316,9 +361,9 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<BashArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.sandbox)?;
         let performed = bash_in_sandbox(
-            project,
+            &*project,
             &args.sandbox,
             &args.command,
             args.workdir.as_deref(),
@@ -339,8 +384,8 @@ impl SandboxServer {
     #[tool(name = "ls", description = "List directory entries")]
     async fn ls(&self, Parameters(args): Parameters<LsArgs>) -> Result<CallToolResult, McpError> {
         let recursive = args.recursive.unwrap_or(false);
-        let project = self.project()?;
-        let performed = ls_in_sandbox(project, &args.sandbox, &args.path, recursive)
+        let project = self.project_for(&args.sandbox)?;
+        let performed = ls_in_sandbox(&*project, &args.sandbox, &args.path, recursive)
             .await
             .map_err(ToolError::into_mcp)?;
         let block = performed.block();
@@ -354,9 +399,9 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<GlobArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.sandbox)?;
         let performed =
-            glob_in_sandbox(project, &args.sandbox, &args.pattern, args.path.as_deref())
+            glob_in_sandbox(&*project, &args.sandbox, &args.pattern, args.path.as_deref())
                 .await
                 .map_err(ToolError::into_mcp)?;
         let block = performed.block();
@@ -370,9 +415,9 @@ impl SandboxServer {
         &self,
         Parameters(args): Parameters<GrepArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let project = self.project()?;
+        let project = self.project_for(&args.sandbox)?;
         let performed = grep_in_sandbox(
-            project,
+            &*project,
             &args.sandbox,
             &args.pattern,
             &args.path,
@@ -441,7 +486,7 @@ pub async fn run_stdio(backend: Option<String>) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-fn build_project() -> Result<Sandboxes, McpError> {
+fn build_project() -> Result<Startup, McpError> {
     let mut config = config_loader::load_final().map_err(map_config)?;
     if let Some(backend) = backend_override() {
         config.backend = Some(backend);
@@ -449,7 +494,9 @@ fn build_project() -> Result<Sandboxes, McpError> {
     for notice in &config.notices {
         tracing::warn!("configuration: {notice}");
     }
-    crate::compose::open(config).map_err(|error| map_contract(error.into()))
+    let project = crate::compose::open(config.clone())
+        .map_err(|error| map_contract(error.into()))?;
+    Ok(Startup { config, project })
 }
 
 /// The per-invocation backend selection, set once when the server starts.

@@ -107,7 +107,10 @@ enum Commands {
         json: bool,
     },
 
-    /// Add the Git remote that holds this project's sandbox branches
+    /// Add the sandbox store to this checkout as a Git remote
+    ///
+    /// A remote left by the other VCS tool is repointed; any other URL is
+    /// refused.
     Remote {
         /// Name for the remote
         #[arg(default_value = "litterbox")]
@@ -293,6 +296,11 @@ fn project(config: Config) -> Result<Sandboxes, Error> {
     crate::compose::open(config).map_err(Error::from)
 }
 
+/// Build the orchestrator for the backend the named sandbox records.
+fn project_for(config: Config, name: &str) -> Result<Sandboxes, Error> {
+    crate::compose::open_for(config, name).map_err(Error::from)
+}
+
 async fn handle_stdio(backend: Option<String>) -> ExitCode {
     if let Err(error) = mcp::run_stdio(backend).await {
         return report(Error::failed(error.to_string()));
@@ -314,14 +322,26 @@ fn handle_remote(backend: Option<String>, name: String) -> ExitCode {
         Err(error) => return report(error),
     };
     if added {
-        println!("added remote '{name}' -> '{}'", store.display());
+        println!("remote '{name}' now points at '{}'", store.display());
     } else {
         println!("remote '{name}' already points at '{}'", store.display());
     }
-    println!(
-        "git fetch {name} '+refs/heads/litterbox/*:refs/remotes/{name}/*' '+refs/litterbox/workspaces/*:refs/remotes/{name}/workspaces/*'"
-    );
+    println!("{}", remote_fetch_command(sandboxes.tool(), &name));
     ExitCode::from(0)
+}
+
+/// The fetch a checkout runs to see Litterbox's branches.
+///
+/// jj owns the refspecs in its own configuration and rejects the Git backend's
+/// workspaces refspec, so it gets a jj command instead.
+fn remote_fetch_command(tool: &str, name: &str) -> String {
+    match tool {
+        "jj" => format!("jj git fetch --remote {name}"),
+        _ => format!(
+            "git fetch {name} '+refs/heads/litterbox/*:refs/remotes/{name}/*' \
+             '+refs/litterbox/workspaces/*:refs/remotes/{name}/workspaces/*'"
+        ),
+    }
 }
 
 async fn handle_status(backend: Option<String>, name: String, json: bool) -> ExitCode {
@@ -329,7 +349,7 @@ async fn handle_status(backend: Option<String>, name: String, json: bool) -> Exi
         Ok(config) => config,
         Err(error) => return report(error),
     };
-    let sandboxes = match project(config) {
+    let sandboxes = match project_for(config, &name) {
         Ok(sandboxes) => sandboxes,
         Err(error) => return report(error),
     };
@@ -385,7 +405,7 @@ async fn handle_history(backend: Option<String>, name: String, json: bool) -> Ex
         Ok(config) => config,
         Err(error) => return report(error),
     };
-    let sandboxes = match project(config) {
+    let sandboxes = match project_for(config, &name) {
         Ok(sandboxes) => sandboxes,
         Err(error) => return report(error),
     };
@@ -468,7 +488,7 @@ async fn handle_restore(
         Ok(config) => config,
         Err(error) => return report(error),
     };
-    let sandboxes = match project(config) {
+    let sandboxes = match project_for(config, &name) {
         Ok(sandboxes) => sandboxes,
         Err(error) => return report(error),
     };
@@ -552,7 +572,7 @@ async fn handle_reconcile(
         Ok(config) => config,
         Err(error) => return report(error),
     };
-    let sandboxes = match project(config) {
+    let sandboxes = match project_for(config, &name) {
         Ok(sandboxes) => sandboxes,
         Err(error) => return report(error),
     };
@@ -704,12 +724,11 @@ async fn handle_pause(
         Err(error) => return report(error),
     };
 
-    let sandboxes = match project(config) {
-        Ok(sandboxes) => sandboxes,
-        Err(error) => return report(error),
-    };
-
     if all {
+        let sandboxes = match project(config) {
+            Ok(sandboxes) => sandboxes,
+            Err(error) => return report(error),
+        };
         return match sandboxes.pause_listed().await {
             Ok(summary) => pause_exit(summary),
             Err(error) => report(error),
@@ -718,6 +737,11 @@ async fn handle_pause(
 
     let Some(name) = name else {
         return report(Error::failed("a sandbox name is required"));
+    };
+
+    let sandboxes = match project_for(config, &name) {
+        Ok(sandboxes) => sandboxes,
+        Err(error) => return report(error),
     };
 
     match sandboxes.pause(&name).await {
@@ -745,7 +769,7 @@ async fn handle_resume(backend: Option<String>, name: String) -> ExitCode {
         Ok(config) => config,
         Err(error) => return report(error),
     };
-    let sandboxes = match project(config) {
+    let sandboxes = match project_for(config, &name) {
         Ok(sandboxes) => sandboxes,
         Err(error) => return report(error),
     };
@@ -764,7 +788,7 @@ async fn handle_delete(backend: Option<String>, name: String, guards: DeleteGuar
         Ok(config) => config,
         Err(error) => return report(error),
     };
-    let sandboxes = match project(config) {
+    let sandboxes = match project_for(config, &name) {
         Ok(sandboxes) => sandboxes,
         Err(error) => return report(error),
     };
@@ -813,7 +837,7 @@ async fn handle_shell(backend: Option<String>, name: String, command: Vec<String
         Ok(config) => config,
         Err(error) => return report(error),
     };
-    let sandboxes = match project(config) {
+    let sandboxes = match project_for(config, &name) {
         Ok(sandboxes) => sandboxes,
         Err(error) => return report(error),
     };
@@ -1448,8 +1472,8 @@ fn doctor_failure_report(error: &Error, backend: Option<&str>) -> DoctorReport {
 mod tests {
     use super::{
         DoctorError, DoctorReport, DoctorState, DoctorStep, build_doctor_report, doctor_exit_code,
-        doctor_failure_report, listing_failed, render_backends, render_doctor, shell_exit_code,
-        utc_time,
+        doctor_failure_report, listing_failed, remote_fetch_command, render_backends,
+        render_doctor, shell_exit_code, utc_time,
     };
     use crate::backends;
     use crate::config::{Config, ProjectConfig};
@@ -1464,6 +1488,20 @@ mod tests {
         assert_eq!(utc_time(0), "1970-01-01 00:00:00Z");
         assert_eq!(utc_time(1_700_000_000), "2023-11-14 22:13:20Z");
         assert_eq!(utc_time(-1), "1969-12-31 23:59:59Z");
+    }
+
+    #[test]
+    fn the_fetch_instruction_matches_the_selected_tool() {
+        assert_eq!(
+            remote_fetch_command("jj", "litterbox"),
+            "jj git fetch --remote litterbox",
+            "jj rejects the Git backend's workspaces refspec"
+        );
+        assert_eq!(
+            remote_fetch_command("git", "litterbox"),
+            "git fetch litterbox '+refs/heads/litterbox/*:refs/remotes/litterbox/*' \
+             '+refs/litterbox/workspaces/*:refs/remotes/litterbox/workspaces/*'"
+        );
     }
 
     fn support(state: State) -> Vec<ContributionSupport> {

@@ -1,8 +1,8 @@
 //! The composition point.
 //!
 //! This is the only module that constructs a VCS backend. The CLI and MCP
-//! server call [`open`] and hold an orchestrator; neither they nor the
-//! orchestrator name a backend.
+//! server call [`open`] for commands that name no sandbox and [`open_for`] for
+//! those that do; neither they nor the orchestrator name a backend.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,22 +15,18 @@ use crate::vcs::jj::{JjVcs, JjVcsConfig};
 
 /// Build the orchestrator for the project the current directory belongs to.
 pub fn open(config: Config) -> Result<Sandboxes, SandboxError> {
-    let project_slug = resolve_project_slug(&config)?;
-    let tool = config.vcs_tool.clone().ok_or_else(|| {
-        SandboxError::Config(
-            "no VCS is selected; set `tool = 'git'` or `tool = 'jj'` under [vcs] in \
-             .agentkit/litterbox/config.local.toml"
-                .to_string(),
-        )
-    })?;
-
-    if tool == "jj" {
-        open_jj(config, &project_slug)
-    } else {
-        open_git_project(config, &project_slug)
-    }
+    open_selected(config, None, None)
 }
 
+/// Build the orchestrator for the tool a named sandbox records.
+///
+/// A command that names a sandbox serves it with the backend its record
+/// names, whatever the workspace selects; the selector still covers a name
+/// with no record.
+pub fn open_for(config: Config, name: &str) -> Result<Sandboxes, SandboxError> {
+    let recorded = crate::orchestrator::recorded_tool(&config, name);
+    open_selected(config, recorded, Some(name))
+}
 /// Build the orchestrator over an existing project store.
 ///
 /// Unlike [`open`], this never creates storage and never installs the default
@@ -38,29 +34,115 @@ pub fn open(config: Config) -> Result<Sandboxes, SandboxError> {
 /// such as `remote`, so they report a missing store instead of creating one and
 /// do not collide with an unrelated `litterbox` remote.
 pub fn open_existing(config: Config) -> Result<Sandboxes, SandboxError> {
-    let project_slug = resolve_project_slug(&config)?;
-    let tool = config.vcs_tool.clone().ok_or_else(|| {
-        SandboxError::Config(
-            "no VCS is selected; set `tool = 'git'` or `tool = 'jj'` under [vcs] in \
-             .agentkit/litterbox/config.local.toml"
-                .to_string(),
-        )
-    })?;
+    open_existing_selected(config, None, None)
+}
 
-    if tool == "jj" {
-        open_jj_existing(config, &project_slug)
-    } else {
-        open_git_project_existing(config, &project_slug)
+/// Build the orchestrator over an existing store, for a named sandbox.
+pub fn open_existing_for(config: Config, name: &str) -> Result<Sandboxes, SandboxError> {
+    let recorded = crate::orchestrator::recorded_tool(&config, name);
+    open_existing_selected(config, recorded, Some(name))
+}
+
+/// Build the orchestrator for a backend a record names.
+///
+/// Long-lived servers use this to serve a record whose tool differs from the
+/// one they built at startup.
+pub fn open_recorded(
+    config: Config,
+    recorded: crate::orchestrator::RecordedSource,
+) -> Result<Sandboxes, SandboxError> {
+    open_selected(config, Some(recorded), None)
+}
+
+fn open_selected(
+    mut config: Config,
+    recorded: Option<crate::orchestrator::RecordedSource>,
+    name: Option<&str>,
+) -> Result<Sandboxes, SandboxError> {
+    let project_slug = resolve_project_slug(&config)?;
+    let tool = tool_for(&mut config, recorded.as_ref(), name)?;
+    let mode = recorded.as_ref().and_then(git_mode);
+
+    match tool.as_str() {
+        "jj" => open_jj(config, &project_slug),
+        "git" => open_git_project(config, &project_slug, mode),
+        _ => unreachable!("tool_for accepts only git and jj"),
     }
+}
+
+fn open_existing_selected(
+    mut config: Config,
+    recorded: Option<crate::orchestrator::RecordedSource>,
+    name: Option<&str>,
+) -> Result<Sandboxes, SandboxError> {
+    let project_slug = resolve_project_slug(&config)?;
+    let tool = tool_for(&mut config, recorded.as_ref(), name)?;
+    let mode = recorded.as_ref().and_then(git_mode);
+
+    match tool.as_str() {
+        "jj" => open_jj_existing(config, &project_slug),
+        "git" => open_git_project_existing(config, &project_slug, mode),
+        _ => unreachable!("tool_for accepts only git and jj"),
+    }
+}
+
+/// Where a Git record keeps its branch, when the record names Git.
+///
+/// The record, not the configured section, says whether the branch lives in a
+/// bare clone; a section written after the sandbox was created may disagree.
+fn git_mode(recorded: &crate::orchestrator::RecordedSource) -> Option<ScmMode> {
+    (recorded.tool == "git").then_some(if recorded.remote {
+        ScmMode::Remote
+    } else {
+        ScmMode::Direct
+    })
+}
+
+/// The tool this command uses: the record's when it names one, the
+/// workspace's selection otherwise.
+///
+/// A tool with no backend is refused rather than served by the other one.
+fn tool_for(
+    config: &mut Config,
+    recorded: Option<&crate::orchestrator::RecordedSource>,
+    name: Option<&str>,
+) -> Result<String, SandboxError> {
+    let tool = recorded
+        .map(|recorded| recorded.tool.clone())
+        .or_else(|| config.vcs_tool.clone())
+        .ok_or_else(|| {
+            SandboxError::Config(
+                "no VCS is selected; set `tool = 'git'` or `tool = 'jj'` under [vcs] in \
+                 .agentkit/litterbox/config.local.toml"
+                    .to_string(),
+            )
+        })?;
+
+    if tool != "git" && tool != "jj" {
+        let subject = match name {
+            Some(name) => format!("sandbox '{name}' records the VCS tool '{tool}'"),
+            None => format!("the VCS tool '{tool}'"),
+        };
+        return Err(SandboxError::Config(format!(
+            "{subject}, which has no backend; only `git` and `jj` are implemented. \
+             Rewrite the record's `vcs` field, or add a backend for `[vcs.{tool}]`"
+        )));
+    }
+
+    // The orchestrator checks the record against the tool it was built for, so
+    // a record's tool must become the selected one.
+    config.vcs_tool = Some(tool.clone());
+    Ok(tool)
 }
 
 /// Build the orchestrator over the Git backend's existing store.
 fn open_git_project_existing(
     config: Config,
     project_slug: &str,
+    mode: Option<ScmMode>,
 ) -> Result<Sandboxes, SandboxError> {
     let git = git_settings(&config)?;
-    let mode = git.snapshot_mode.unwrap_or_default();
+    let mode = mode.or(git.snapshot_mode).unwrap_or_default();
     let remote = mode == ScmMode::Remote;
     let vcs = match mode {
         ScmMode::Direct => open_git(&config, project_slug, mode, None)?,
@@ -112,9 +194,13 @@ fn open_jj_existing(config: Config, project_slug: &str) -> Result<Sandboxes, San
 }
 
 /// Build the orchestrator over the Git backend.
-fn open_git_project(config: Config, project_slug: &str) -> Result<Sandboxes, SandboxError> {
+fn open_git_project(
+    config: Config,
+    project_slug: &str,
+    mode: Option<ScmMode>,
+) -> Result<Sandboxes, SandboxError> {
     let git = git_settings(&config)?;
-    let mode = git.snapshot_mode.unwrap_or_default();
+    let mode = mode.or(git.snapshot_mode).unwrap_or_default();
     let remote = mode == ScmMode::Remote;
     let vcs = open_git(&config, project_slug, mode, git.config.as_deref())?;
 
@@ -399,6 +485,134 @@ mod tests {
         assert!(
             host.find_remote("litterbox").is_err(),
             "the default remote must not be installed"
+        );
+    }
+
+    fn stored(name: &str, tool: Option<&str>) -> crate::metadata_store::StoredSandbox {
+        crate::metadata_store::StoredSandbox {
+            sandbox: crate::sandbox::contract::SandboxRecord {
+                name: name.to_string(),
+                backend: "docker".to_string(),
+                project_slug: "project".to_string(),
+                data: toml::Value::Table(Default::default()),
+            },
+            branch_name: format!("litterbox/{name}"),
+            remote: true,
+            binding: None,
+            vcs: tool.map(str::to_string),
+            merge: None,
+            resolution: None,
+        }
+    }
+
+    fn selected_config(tool: &str) -> Config {
+        Config {
+            vcs_tool: Some(tool.to_string()),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn a_recorded_tool_wins_over_the_selection() {
+        let records = TempDir::new().expect("records");
+        crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored("demo", Some("jj")))
+            .expect("store");
+        let mut config = selected_config("git");
+        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
+
+        assert_eq!(recorded.as_ref().map(|recorded| recorded.tool.as_str()), Some("jj"));
+        assert_eq!(
+            super::tool_for(&mut config, recorded.as_ref(), Some("demo")).expect("tool"),
+            "jj"
+        );
+        assert_eq!(
+            config.vcs_tool.as_deref(),
+            Some("jj"),
+            "the orchestrator is built for the record's tool"
+        );
+    }
+
+    #[test]
+    fn a_legacy_record_selects_git() {
+        let records = TempDir::new().expect("records");
+        crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored("demo", None))
+            .expect("store");
+        let mut config = selected_config("jj");
+
+        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
+        assert_eq!(
+            super::tool_for(&mut config, recorded.as_ref(), Some("demo")).expect("tool"),
+            "git",
+            "an absent field reads as git, not as the selection"
+        );
+    }
+
+    #[test]
+    fn a_git_record_selects_its_own_store_mode() {
+        let mode = |tool: &str, remote: bool| {
+            super::git_mode(&crate::orchestrator::RecordedSource {
+                tool: tool.to_string(),
+                remote,
+            })
+        };
+
+        assert_eq!(mode("git", true), Some(ScmMode::Remote));
+        assert_eq!(
+            mode("git", false),
+            Some(ScmMode::Direct),
+            "the record, not the section, says where the branch lives"
+        );
+        assert_eq!(mode("jj", false), None, "jj has one store");
+    }
+
+    #[test]
+    fn a_name_without_a_record_uses_the_selection() {
+        let records = TempDir::new().expect("records");
+        let mut config = selected_config("jj");
+
+        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "absent");
+        assert_eq!(recorded, None);
+        assert_eq!(
+            super::tool_for(&mut config, recorded.as_ref(), Some("absent")).expect("tool"),
+            "jj"
+        );
+    }
+
+    #[test]
+    fn a_recorded_tool_without_a_backend_is_refused() {
+        let records = TempDir::new().expect("records");
+        crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored("demo", Some("hg")))
+            .expect("store");
+        let mut config = selected_config("git");
+
+        let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
+        let error = super::tool_for(&mut config, recorded.as_ref(), Some("demo"))
+            .expect_err("no backend for hg");
+        let message = error.to_string();
+        assert!(message.contains("demo"), "{message}");
+        assert!(message.contains("hg"), "{message}");
+        assert!(message.contains("[vcs.hg]"), "{message}");
+        assert_eq!(
+            config.vcs_tool.as_deref(),
+            Some("git"),
+            "a refusal leaves the selection alone"
+        );
+    }
+
+    #[test]
+    fn a_selected_tool_without_a_backend_is_refused() {
+        let mut config = selected_config("svn");
+        let error = super::tool_for(&mut config, None, None).expect_err("no backend for svn");
+        assert!(error.to_string().contains("svn"), "{error}");
+    }
+
+    #[test]
+    fn no_record_and_no_selection_names_the_file() {
+        let mut config = Config::default();
+        let error = super::tool_for(&mut config, None, Some("demo")).expect_err("no selection");
+        assert!(
+            error.to_string().contains("config.local.toml"),
+            "{error}"
         );
     }
 }

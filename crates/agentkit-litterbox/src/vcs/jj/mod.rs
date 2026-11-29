@@ -674,13 +674,40 @@ impl Vcs for JjVcs {
             return Ok(true);
         }
         let existing = ops::git(&self.host, &["remote", "get-url", name])?;
-        if Path::new(existing.trim()) == self.root {
+        let existing = Path::new(existing.trim());
+        if existing == self.root {
             return Ok(false);
         }
-        Err(Error::Backend {
+        if !crate::vcs::is_store_path(existing) {
+            return Err(Error::Backend {
+                operation: "expose".to_string(),
+                message: format!(
+                    "remote '{name}' already exists with URL '{}', cannot override it with '{}'",
+                    existing.display(),
+                    self.root.display()
+                ),
+            });
+        }
+        // The remote points at the other tool's store, left behind when the
+        // workspace changed tools. Repointing is safe: Litterbox created that
+        // URL. The Git backend's workspaces refspec is dropped, because jj
+        // accepts only refs/heads/ as a fetch source.
+        let root = self.root.to_str().ok_or_else(|| Error::Backend {
             operation: "expose".to_string(),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        })
+            message: "the clone path is not UTF-8".to_string(),
+        })?;
+        ops::git(&self.host, &["remote", "set-url", name, root])?;
+        let spec = format!("+refs/heads/*:refs/remotes/{name}/*");
+        ops::git(
+            &self.host,
+            &[
+                "config",
+                "--replace-all",
+                &format!("remote.{name}.fetch"),
+                &spec,
+            ],
+        )?;
+        Ok(true)
     }
 
     fn prune(&self) -> Result<(), Error> {
@@ -1888,5 +1915,74 @@ mod tests {
 
         vcs.prune().expect("prune");
         assert!(!vcs.root.join(".jj").exists(), "the clone is released");
+    }
+
+    #[test]
+    fn expose_repoints_a_remote_left_by_the_other_tool() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        let stale = agentkit_common::data_dir("litterbox")
+            .join("vcs")
+            .join("git")
+            .join("agentkit-test");
+        git(
+            host.path(),
+            &[
+                "remote",
+                "add",
+                "litterbox",
+                stale.to_str().expect("utf8"),
+            ],
+        );
+        git(
+            host.path(),
+            &[
+                "config",
+                "--add",
+                "remote.litterbox.fetch",
+                "+refs/litterbox/workspaces/*:refs/remotes/litterbox/workspaces/*",
+            ],
+        );
+
+        assert!(vcs.expose("litterbox").expect("repoint the remote"));
+
+        let url = super::ops::git(host.path(), &["remote", "get-url", "litterbox"]).expect("url");
+        assert_eq!(Path::new(url.trim()), root, "the stale store URL is replaced");
+        let specs =
+            super::ops::git(host.path(), &["config", "--get-all", "remote.litterbox.fetch"])
+                .expect("specs");
+        assert_eq!(
+            specs.lines().collect::<Vec<_>>(),
+            vec!["+refs/heads/*:refs/remotes/litterbox/*"],
+            "the Git backend's workspaces refspec is dropped"
+        );
+    }
+
+    #[test]
+    fn expose_refuses_a_remote_that_is_not_litterboxs() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let vcs =
+            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
+        let elsewhere = TempDir::new().expect("elsewhere");
+        git(
+            host.path(),
+            &["remote", "add", "litterbox", elsewhere.path().to_str().expect("utf8")],
+        );
+
+        let error = vcs.expose("litterbox").expect_err("a user's remote is not ours");
+        assert!(error.to_string().contains("cannot override"), "{error}");
     }
 }
