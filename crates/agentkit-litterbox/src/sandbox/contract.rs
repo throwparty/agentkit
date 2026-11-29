@@ -619,6 +619,14 @@ pub enum Error {
         /// The sandbox that was addressed.
         name: String,
     },
+    /// A VCS-owned workspace already occupies a path.
+    #[error("sandbox '{name}' already has a workspace at '{path}'", path = .path.display())]
+    WorkspaceConflict {
+        /// The sandbox that was addressed.
+        name: String,
+        /// The existing workspace that blocks the operation.
+        path: PathBuf,
+    },
     /// Another operation held the sandbox lock until the wait deadline.
     #[error(
         "sandbox '{name}' lock at {path} timed out after {waited:?}; retry the operation",

@@ -1274,6 +1274,7 @@ fn sandbox_slug(branch: &str) -> &str {
 fn vcs_error(error: SandboxError) -> VcsError {
     match error {
         SandboxError::SandboxExists { name } => VcsError::Exists { name },
+        SandboxError::WorkspaceExists { name, path } => VcsError::WorkspaceExists { name, path },
         SandboxError::SandboxNotFound { name } => VcsError::NotFound { name },
         SandboxError::BranchMoved { .. } => VcsError::Raced,
         SandboxError::Io(source) => VcsError::Io(source),

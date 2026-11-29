@@ -485,8 +485,9 @@ impl Vcs for JjVcs {
         self.apply_config()?;
         let workspace = self.workspace(sandbox);
         if workspace.exists() {
-            return Err(Error::Exists {
+            return Err(Error::WorkspaceExists {
                 name: sandbox.to_string(),
+                path: workspace,
             });
         }
         // The host checkout is the creation source. The clone is only as fresh
@@ -1125,12 +1126,9 @@ impl Vcs for JjVcs {
         let sandbox = sandbox_of(workspace);
         let path = clone::reconcile(&self.root, sandbox);
         if path.exists() {
-            return Err(Error::Backend {
-                operation: "stage the merge".to_string(),
-                message: format!(
-                    "a staging workspace already exists at {}; finish or discard it first",
-                    path.display()
-                ),
+            return Err(Error::WorkspaceExists {
+                name: sandbox.to_string(),
+                path,
             });
         }
         let base = self.synced(workspace)?;
@@ -1988,6 +1986,21 @@ mod tests {
         vcs.set_synced(&workspace, &snapshot)
             .expect("record synced");
         assert_eq!(vcs.synced(&workspace).expect("synced"), snapshot);
+
+        let error = vcs.prepare("demo").expect_err("duplicate workspace");
+        match &error {
+            crate::vcs::Error::WorkspaceExists { name, path } => {
+                assert_eq!(name, "demo");
+                assert_eq!(path, &vcs.workspace("demo"));
+            }
+            other => panic!("expected a path-bearing workspace error, got {other:?}"),
+        }
+        assert!(
+            error
+                .to_string()
+                .contains(&vcs.workspace("demo").display().to_string()),
+            "{error}"
+        );
     }
 
     #[test]
@@ -2112,7 +2125,18 @@ mod tests {
         assert!(staged.path.is_dir());
 
         let second = vcs.stage(&workspace).expect_err("a second stage refuses");
-        assert!(second.to_string().contains("already exists"), "{second}");
+        match &second {
+            crate::vcs::Error::WorkspaceExists { name, path } => {
+                assert_eq!(name, "demo");
+                assert_eq!(path, &staged.path);
+            }
+            other => panic!("expected a path-bearing workspace error, got {other:?}"),
+        }
+        assert!(
+            second
+                .to_string()
+                .contains(&staged.path.display().to_string())
+        );
 
         vcs.discard_stage(&workspace).expect("discard");
         assert!(!super::clone::reconcile(&vcs.root, "demo").exists());

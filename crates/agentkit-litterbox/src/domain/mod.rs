@@ -6,6 +6,11 @@ pub enum SandboxError {
     InvalidName { name: String, reason: String },
     #[error("Sandbox '{name}' already exists.")]
     SandboxExists { name: String },
+    #[error("Sandbox '{name}' already has a workspace at '{path}'.", path = .path.display())]
+    WorkspaceExists {
+        name: String,
+        path: std::path::PathBuf,
+    },
     #[error("Sandbox '{name}' not found.")]
     SandboxNotFound { name: String },
     #[error("SCM error: {message}")]

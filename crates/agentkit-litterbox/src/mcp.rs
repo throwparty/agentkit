@@ -1323,6 +1323,16 @@ mod tests {
         assert_eq!(not_found.data.as_ref().unwrap()["class"], "not-found");
         assert_eq!(conflict.data.as_ref().unwrap()["class"], "conflict");
 
+        let workspace = map_contract(Error::WorkspaceConflict {
+            name: "demo".to_string(),
+            path: PathBuf::from("/state/jj/project/reconcile/demo"),
+        });
+        assert_eq!(workspace.code, conflict.code);
+        let data = workspace.data.expect("workspace error data");
+        assert_eq!(data["class"], "conflict");
+        assert_eq!(data["sandbox"], "demo");
+        assert_eq!(data["path"], "/state/jj/project/reconcile/demo");
+
         let unsupported = map_contract(Error::Unsupported {
             operation: "pause".to_string(),
             backend: "docker".to_string(),

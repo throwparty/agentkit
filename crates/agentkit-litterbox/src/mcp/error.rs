@@ -47,6 +47,10 @@ pub(super) fn map_contract(error: Error) -> McpError {
     if error.is_retryable() {
         data["retryable"] = serde_json::Value::Bool(true);
     }
+    if let Error::WorkspaceConflict { name, path } = &error {
+        data["sandbox"] = serde_json::Value::String(name.clone());
+        data["path"] = serde_json::Value::String(path.display().to_string());
+    }
     if let Error::Locked { name, path, waited } = &error {
         data["sandbox"] = serde_json::Value::String(name.clone());
         data["lock_path"] = serde_json::Value::String(path.display().to_string());
