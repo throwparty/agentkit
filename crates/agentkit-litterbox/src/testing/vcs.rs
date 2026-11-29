@@ -626,11 +626,7 @@ impl Vcs for TestVcs {
         })
     }
 
-    fn restore_preflight(
-        &self,
-        _workspace: &Workspace,
-        _revision: &Revision,
-    ) -> Result<(), Error> {
+    fn restore_preflight(&self, _workspace: &Workspace, _revision: &Revision) -> Result<(), Error> {
         let state = self.state();
         if state
             .conflicts_by_revision

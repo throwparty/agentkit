@@ -114,10 +114,7 @@ fn a_branch_checked_out_in_a_worktree_refuses_restore() {
     let error = from_linked
         .restore_preflight(&workspace, &target)
         .expect_err("the sibling checkout is still found");
-    assert!(
-        error.to_string().contains("checked out"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("checked out"), "{error}");
 }
 
 #[test]

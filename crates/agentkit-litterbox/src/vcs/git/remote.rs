@@ -265,8 +265,8 @@ mod tests {
         .expect("stale remote");
         let bare_path = TempDir::new().expect("bare dir");
 
-        let added =
-            install_remote_in(&mut repo, "litterbox", bare_path.path()).expect("repoint the remote");
+        let added = install_remote_in(&mut repo, "litterbox", bare_path.path())
+            .expect("repoint the remote");
         assert!(added, "a repointed remote reports a change");
 
         let remote = repo.find_remote("litterbox").expect("remote");

@@ -540,11 +540,7 @@ impl Backend for BubblewrapBackend {
         Box::pin(async move {
             let data = self.live(sandbox)?;
             let root = Path::new(&data.workspace_host).to_path_buf();
-            let masks: Vec<PathBuf> = data
-                .masked_paths
-                .iter()
-                .map(PathBuf::from)
-                .collect();
+            let masks: Vec<PathBuf> = data.masked_paths.iter().map(PathBuf::from).collect();
             let source = source.to_path_buf();
             let destination = destination.to_string();
             transfer(UPLOAD_TIMEOUT, move || {
@@ -564,11 +560,7 @@ impl Backend for BubblewrapBackend {
         Box::pin(async move {
             let data = self.live(sandbox)?;
             let root = Path::new(&data.workspace_host).to_path_buf();
-            let masks: Vec<PathBuf> = data
-                .masked_paths
-                .iter()
-                .map(PathBuf::from)
-                .collect();
+            let masks: Vec<PathBuf> = data.masked_paths.iter().map(PathBuf::from).collect();
             let source = source.to_string();
             let destination = destination.to_path_buf();
             // The selector is owned, so the copy runs where it cannot hold a

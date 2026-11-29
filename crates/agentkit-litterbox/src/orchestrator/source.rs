@@ -336,10 +336,7 @@ mod tests {
     fn an_open_resolution_never_adopts_the_branch() {
         let resolving = state(Base::ContentMoved, Workspace::Dirty, Merge::Resolving);
 
-        assert_eq!(
-            plan(resolving, Action::Tool, Blocking),
-            vec![Step::Proceed]
-        );
+        assert_eq!(plan(resolving, Action::Tool, Blocking), vec![Step::Proceed]);
         assert_eq!(
             plan(resolving, Action::Snapshot, Blocking),
             vec![Step::Snapshot]

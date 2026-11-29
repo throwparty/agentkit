@@ -700,8 +700,7 @@ mod tests {
         let mounts = view.mounts(&masked);
         assert!(
             mounts.iter().any(|mount| {
-                mount.path == Path::new(WORKSPACE).join(".jj")
-                    && mount.access == Access::ReadOnly
+                mount.path == Path::new(WORKSPACE).join(".jj") && mount.access == Access::ReadOnly
             }),
             "a file mask is a read-only host mount the record must name"
         );

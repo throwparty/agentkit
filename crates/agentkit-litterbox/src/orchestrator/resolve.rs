@@ -93,7 +93,9 @@ impl<'a> Resolver<'a> {
         // The broken commit belongs to the user, and only they can replace
         // it. Litterbox reports it and holds until they do.
         let fix = match self.stored.vcs() {
-            "jj" => "for example `jj edit <revision>`, resolve, then `jj bookmark set <branch> -r @`",
+            "jj" => {
+                "for example `jj edit <revision>`, resolve, then `jj bookmark set <branch> -r @`"
+            }
             _ => "for example `git commit --amend` or a new commit, then push",
         };
         Err(Error::Denied {

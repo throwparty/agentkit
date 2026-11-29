@@ -41,11 +41,17 @@ mod tests {
     #[test]
     fn only_litterbox_stores_are_ours() {
         let stores = agentkit_common::data_dir("litterbox").join("vcs");
-        assert!(super::is_store_path(&stores.join("git").join("project-1234")));
-        assert!(super::is_store_path(&stores.join("jj").join("project-1234")));
+        assert!(super::is_store_path(
+            &stores.join("git").join("project-1234")
+        ));
+        assert!(super::is_store_path(
+            &stores.join("jj").join("project-1234")
+        ));
         assert!(!super::is_store_path(Path::new("/tmp/elsewhere")));
         assert!(!super::is_store_path(
-            &agentkit_common::data_dir("litterbox").join("metadata").join("project")
+            &agentkit_common::data_dir("litterbox")
+                .join("metadata")
+                .join("project")
         ));
     }
 }

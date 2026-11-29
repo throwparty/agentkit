@@ -643,10 +643,7 @@ mod tests {
         std::os::unix::fs::symlink("loop", workspace.path().join("loop")).expect("loop");
         let mut masked = input(workspace.path());
         masked.masked_paths = vec![PathBuf::from("loop")];
-        assert!(matches!(
-            render(&masked),
-            Err(RenderError::BadPath { .. })
-        ));
+        assert!(matches!(render(&masked), Err(RenderError::BadPath { .. })));
     }
 
     #[test]

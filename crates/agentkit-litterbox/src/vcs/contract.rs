@@ -194,11 +194,7 @@ pub trait Vcs: Send + Sync {
     /// A backend whose restore would be rejected after the workspace was
     /// replaced reports the same refusal here, so `--discard-work` cannot
     /// destroy edits before the operation fails.
-    fn restore_preflight(
-        &self,
-        _workspace: &Workspace,
-        _revision: &Revision,
-    ) -> Result<(), Error> {
+    fn restore_preflight(&self, _workspace: &Workspace, _revision: &Revision) -> Result<(), Error> {
         Ok(())
     }
 

@@ -397,11 +397,7 @@ impl Sandboxes {
     }
 
     /// The repair body, for callers that already hold the sandbox lock.
-    async fn repair_locked(
-        &self,
-        name: &str,
-        selected: &Selected,
-    ) -> Result<Recovery, Error> {
+    async fn repair_locked(&self, name: &str, selected: &Selected) -> Result<Recovery, Error> {
         let stored = self.stored(name)?;
         let name = stored.sandbox.name.clone();
 
@@ -452,39 +448,38 @@ impl Sandboxes {
             }
         } else {
             match self.vcs.sandbox_tip(&workspace) {
-            Ok(revision) => (revision, "sandbox".to_string(), None),
-            Err(VcsError::NotFound { .. }) => {
-                if let Some(open) = &stored.resolution {
-                    return Err(Error::Unavailable {
-                        backend: selected.name().to_string(),
-                        reason: format!(
-                            "sandbox '{name}' has an open resolution but its sandbox branch is absent; \
+                Ok(revision) => (revision, "sandbox".to_string(), None),
+                Err(VcsError::NotFound { .. }) => {
+                    if let Some(open) = &stored.resolution {
+                        return Err(Error::Unavailable {
+                            backend: selected.name().to_string(),
+                            reason: format!(
+                                "sandbox '{name}' has an open resolution but its sandbox branch is absent; \
                              the revision under resolution is not addressable"
-                        ),
-                        remedy: format!(
-                            "restore {sandbox_ref} at {} from the reflog or operation log, or run \
+                            ),
+                            remedy: format!(
+                                "restore {sandbox_ref} at {} from the reflog or operation log, or run \
                              `litterbox delete {name}` with the flags its refusal names and create it again",
-                            open.ours
-                        ),
-                    });
-                }
-                match self.vcs.tip(&workspace) {
-                    Ok(revision) => {
-                        if self
-                            .vcs
-                            .conflicts(&revision)
-                            .map_err(contract_error)?
-                            .is_empty()
-                        {
-                            (
-                                revision,
-                                "shared".to_string(),
-                                Some(self.shared_fallback_note(&stored)),
-                            )
-                        } else {
-                            let synced =
-                                self.vcs.synced(&workspace).map_err(contract_error)?;
-                            (
+                                open.ours
+                            ),
+                        });
+                    }
+                    match self.vcs.tip(&workspace) {
+                        Ok(revision) => {
+                            if self
+                                .vcs
+                                .conflicts(&revision)
+                                .map_err(contract_error)?
+                                .is_empty()
+                            {
+                                (
+                                    revision,
+                                    "shared".to_string(),
+                                    Some(self.shared_fallback_note(&stored)),
+                                )
+                            } else {
+                                let synced = self.vcs.synced(&workspace).map_err(contract_error)?;
+                                (
                                 synced,
                                 "shared".to_string(),
                                 Some(
@@ -493,24 +488,24 @@ impl Sandboxes {
                                         .to_string(),
                                 ),
                             )
+                            }
                         }
-                    }
-                    Err(VcsError::NotFound { .. }) => {
-                        return Err(Error::Unavailable {
-                            backend: selected.name().to_string(),
-                            reason: format!(
-                                "sandbox '{name}' has neither a shared nor a sandbox branch; \
+                        Err(VcsError::NotFound { .. }) => {
+                            return Err(Error::Unavailable {
+                                backend: selected.name().to_string(),
+                                reason: format!(
+                                    "sandbox '{name}' has neither a shared nor a sandbox branch; \
                                  its durable half is gone"
-                            ),
-                            remedy: format!(
-                                "run `litterbox delete {name}` with the flags its refusal names and create it again"
-                            ),
-                        });
+                                ),
+                                remedy: format!(
+                                    "run `litterbox delete {name}` with the flags its refusal names and create it again"
+                                ),
+                            });
+                        }
+                        Err(error) => return Err(contract_error(error)),
                     }
-                    Err(error) => return Err(contract_error(error)),
                 }
-            }
-            Err(error) => return Err(contract_error(error)),
+                Err(error) => return Err(contract_error(error)),
             }
         };
 
@@ -863,9 +858,7 @@ impl Sandboxes {
         command: &[String],
     ) -> Result<Performed<Execution>, Error> {
         let _lock = lock::acquire(&self.records_dir, name).await?;
-        let recovery = self
-            .ensure_live_locked(name, PausedPolicy::Refuse)
-            .await?;
+        let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self.select_for(&stored.sandbox, "run a command").await?;
         let reconciler = Reconciler::new(&self.vcs, &stored, &selected, &self.records_dir);
@@ -882,7 +875,10 @@ impl Sandboxes {
         }
         let value = result?;
         let dropped = before.dropped;
-        match reconciler.after("litterbox: snapshot after a command").await {
+        match reconciler
+            .after("litterbox: snapshot after a command")
+            .await
+        {
             Ok(mut reconciled) => {
                 if reconciled.dropped.is_none() {
                     reconciled.dropped = dropped;
@@ -1883,8 +1879,7 @@ impl Sandboxes {
         let inspection = selected.core().inspect(&stored.sandbox).await?;
         let live = matches!(inspection.status, SandboxStatus::Active);
         let binding = stored.binding();
-        if binding == WorkspaceBinding::Copied
-            && matches!(inspection.status, SandboxStatus::Paused)
+        if binding == WorkspaceBinding::Copied && matches!(inspection.status, SandboxStatus::Paused)
         {
             // Resume only restarts compute. The old workspace would be
             // snapshotted over the restored refs by the next command.
@@ -2120,9 +2115,7 @@ impl Sandboxes {
     /// Begin resolving a conflict inside the sandbox.
     pub(crate) async fn begin_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
         let _lock = lock::acquire(&self.records_dir, name).await?;
-        let recovery = self
-            .ensure_live_locked(name, PausedPolicy::Refuse)
-            .await?;
+        let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
             .select_for(&stored.sandbox, "resolve a conflict")
@@ -2136,9 +2129,7 @@ impl Sandboxes {
     /// Finish a resolution, failing while the working copy still conflicts.
     pub(crate) async fn finish_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
         let _lock = lock::acquire(&self.records_dir, name).await?;
-        let recovery = self
-            .ensure_live_locked(name, PausedPolicy::Refuse)
-            .await?;
+        let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
             .select_for(&stored.sandbox, "resolve a conflict")
@@ -2153,9 +2144,7 @@ impl Sandboxes {
         name: &str,
     ) -> Result<Performed<Resolved>, Error> {
         let _lock = lock::acquire(&self.records_dir, name).await?;
-        let recovery = self
-            .ensure_live_locked(name, PausedPolicy::Refuse)
-            .await?;
+        let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
             .select_for(&stored.sandbox, "resolve a conflict")
@@ -2320,9 +2309,7 @@ impl Sandboxes {
         destination: &str,
     ) -> Result<Performed<()>, Error> {
         let _lock = lock::acquire(&self.records_dir, name).await?;
-        let recovery = self
-            .ensure_live_locked(name, PausedPolicy::Allow)
-            .await?;
+        let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
             .select_for(&stored.sandbox, "upload into the sandbox")
@@ -2369,9 +2356,7 @@ impl Sandboxes {
         destination: &std::path::Path,
     ) -> Result<Performed<()>, Error> {
         let _lock = lock::acquire(&self.records_dir, name).await?;
-        let recovery = self
-            .ensure_live_locked(name, PausedPolicy::Allow)
-            .await?;
+        let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
             .select_for(&stored.sandbox, "download from the sandbox")
@@ -2390,9 +2375,7 @@ impl Sandboxes {
     /// Download the workspace and commit it to the sandbox's snapshot branch.
     pub async fn snapshot(&self, name: &str, message: &str) -> Result<Performed<()>, Error> {
         let _lock = lock::acquire(&self.records_dir, name).await?;
-        let recovery = self
-            .ensure_live_locked(name, PausedPolicy::Allow)
-            .await?;
+        let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
             .select_for(&stored.sandbox, "snapshot the workspace")
@@ -2901,10 +2884,7 @@ mod seam_tests {
             .expect_err("a paused copied sandbox cannot be restored");
 
         assert!(error.to_string().contains("paused"), "{error}");
-        assert!(
-            vcs.restored().is_empty(),
-            "a refusal writes no refs"
-        );
+        assert!(vcs.restored().is_empty(), "a refusal writes no refs");
     }
 
     fn record(name: &str, backend: &str) -> StoredSandbox {
@@ -3879,7 +3859,10 @@ mod seam_tests {
             "another tool's record is listed: {:?}",
             listing.sandboxes
         );
-        assert_eq!(listing.sources.get("demo").map(String::as_str), Some("clean"));
+        assert_eq!(
+            listing.sources.get("demo").map(String::as_str),
+            Some("clean")
+        );
         assert!(
             !listing.corrupt.iter().any(|line| line.contains("jj")),
             "the tool is not corrupt: {:?}",
@@ -4746,11 +4729,7 @@ mod seam_tests {
             "the resolved path is gone: {block:?}"
         );
         assert!(
-            block
-                .resolution
-                .expect("resolution")
-                .conflicts
-                .is_empty(),
+            block.resolution.expect("resolution").conflicts.is_empty(),
             "the resolution view reads the post-snapshot revision"
         );
     }

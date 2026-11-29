@@ -121,10 +121,7 @@ impl JjVcs {
     }
 
     fn write_sandbox(&self, sandbox: &str, revision: &str) -> Result<(), Error> {
-        ops::git(
-            &self.root,
-            &["update-ref", &sandbox_ref(sandbox), revision],
-        )?;
+        ops::git(&self.root, &["update-ref", &sandbox_ref(sandbox), revision])?;
         Ok(())
     }
 
@@ -182,12 +179,8 @@ fn unsupported(operation: &str) -> Error {
 
 /// Whether `tree` in the clone holds `path`.
 fn path_has(root: &Path, tree: &str, path: &Path) -> bool {
-    path.to_str().is_some_and(|path| {
-        ops::blob(root, tree, path)
-            .ok()
-            .flatten()
-            .is_some()
-    })
+    path.to_str()
+        .is_some_and(|path| ops::blob(root, tree, path).ok().flatten().is_some())
 }
 
 /// Paths from a NUL-delimited `git diff --name-only -z` result.
@@ -539,7 +532,15 @@ impl Vcs for JjVcs {
         let _ = ops::jj_ok(&self.root, &["workspace", "forget", sandbox]);
         ops::jj_ok(
             &self.root,
-            &["workspace", "add", "--name", sandbox, "-r", revision.as_str(), path],
+            &[
+                "workspace",
+                "add",
+                "--name",
+                sandbox,
+                "-r",
+                revision.as_str(),
+                path,
+            ],
         )?;
         Ok(())
     }
@@ -900,7 +901,12 @@ impl Vcs for JjVcs {
             let tip = self.tip(workspace)?;
             self.write_synced(sandbox, tip.as_str())?;
         }
-        if ops::git(&self.root, &["rev-parse", "--verify", &sandbox_ref(sandbox)]).is_err() {
+        if ops::git(
+            &self.root,
+            &["rev-parse", "--verify", &sandbox_ref(sandbox)],
+        )
+        .is_err()
+        {
             // A clone that predates the saved ref stored the sandbox baseline
             // in the workspace's `@`; migrate that revision rather than the
             // shared tip, or the next snapshot would drop the sandbox's work.
@@ -930,12 +936,7 @@ impl Vcs for JjVcs {
         // is the recorded agreement rather than an inferred ancestor.
         ops::jj_ok(
             &path,
-            &[
-                "new",
-                theirs.as_str(),
-                "-m",
-                "litterbox: resolution theirs",
-            ],
+            &["new", theirs.as_str(), "-m", "litterbox: resolution theirs"],
         )?;
         let theirs_side = ops::commit_id(&path, "@")?;
         ops::jj_ok(
@@ -1163,11 +1164,7 @@ impl Vcs for JjVcs {
         restore::restore(self, workspace, sandbox_of(workspace), revision)
     }
 
-    fn restore_preflight(
-        &self,
-        workspace: &Workspace,
-        _revision: &Revision,
-    ) -> Result<(), Error> {
+    fn restore_preflight(&self, workspace: &Workspace, _revision: &Revision) -> Result<(), Error> {
         let tip = self.tip(workspace)?;
         if !self.conflicts(&tip)?.is_empty() {
             return Err(Error::Backend {
@@ -1644,8 +1641,8 @@ mod tests {
         git(host.path(), &["commit", "-qm", "ignored"]);
 
         let data = TempDir::new().expect("data");
-        let vcs = JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf())
-            .expect("backend");
+        let vcs =
+            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
         let prepared = vcs.prepare("demo").expect("prepare");
         let workspace = prepared.workspace.clone();
         let base_tree = vcs.tree(&prepared.base).expect("base tree");
@@ -1967,12 +1964,7 @@ mod tests {
             .join("agentkit-test");
         git(
             host.path(),
-            &[
-                "remote",
-                "add",
-                "litterbox",
-                stale.to_str().expect("utf8"),
-            ],
+            &["remote", "add", "litterbox", stale.to_str().expect("utf8")],
         );
         git(
             host.path(),
@@ -1987,10 +1979,16 @@ mod tests {
         assert!(vcs.expose("litterbox").expect("repoint the remote"));
 
         let url = super::ops::git(host.path(), &["remote", "get-url", "litterbox"]).expect("url");
-        assert_eq!(Path::new(url.trim()), root, "the stale store URL is replaced");
-        let specs =
-            super::ops::git(host.path(), &["config", "--get-all", "remote.litterbox.fetch"])
-                .expect("specs");
+        assert_eq!(
+            Path::new(url.trim()),
+            root,
+            "the stale store URL is replaced"
+        );
+        let specs = super::ops::git(
+            host.path(),
+            &["config", "--get-all", "remote.litterbox.fetch"],
+        )
+        .expect("specs");
         assert_eq!(
             specs.lines().collect::<Vec<_>>(),
             vec!["+refs/heads/*:refs/remotes/litterbox/*"],
@@ -2012,10 +2010,17 @@ mod tests {
         let elsewhere = TempDir::new().expect("elsewhere");
         git(
             host.path(),
-            &["remote", "add", "litterbox", elsewhere.path().to_str().expect("utf8")],
+            &[
+                "remote",
+                "add",
+                "litterbox",
+                elsewhere.path().to_str().expect("utf8"),
+            ],
         );
 
-        let error = vcs.expose("litterbox").expect_err("a user's remote is not ours");
+        let error = vcs
+            .expose("litterbox")
+            .expect_err("a user's remote is not ours");
         assert!(error.to_string().contains("cannot override"), "{error}");
     }
 }
