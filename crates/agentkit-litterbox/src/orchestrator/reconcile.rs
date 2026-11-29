@@ -14,7 +14,7 @@ use crate::orchestrator::service::contract_error;
 use crate::orchestrator::source::{self, Action, Merge, SourceState, Step};
 use crate::sandbox::contract::{Error, SnapshotSelector, WorkspaceBinding};
 use crate::sandbox::selected::Selected;
-use crate::vcs::{Revision, TreeId, Vcs, Workspace};
+use crate::vcs::{Conflict, Revision, TreeId, Vcs, Workspace};
 
 /// How many times a race with the user's own push is retried.
 const MAX_ATTEMPTS: usize = 3;
@@ -152,7 +152,12 @@ impl<'a> Reconciler<'a> {
             .map_err(contract_error)?;
         block.conflicts = conflicts
             .iter()
-            .map(|conflict| conflict.path.display().to_string())
+            .map(|conflict| ConflictView {
+                path: conflict.path.display().to_string(),
+                hunks: conflict.hunks,
+                sides: conflict.sides,
+                base: conflict.base,
+            })
             .collect();
         if let Some(resolution) = block.resolution.as_mut() {
             resolution.conflicts = conflicts
@@ -204,11 +209,8 @@ impl<'a> Reconciler<'a> {
         // A conflicted shared branch is held: nothing is adopted, and a
         // snapshot stays on the sandbox branch. A backend with no conflict
         // check reports none, which leaves its behaviour unchanged.
-        let conflicted: Vec<std::path::PathBuf> = match self.vcs.conflicts(&branch) {
-            Ok(conflicts) => conflicts
-                .into_iter()
-                .map(|conflict| conflict.path)
-                .collect(),
+        let conflicted: Vec<Conflict> = match self.vcs.conflicts(&branch) {
+            Ok(conflicts) => conflicts,
             Err(crate::vcs::Error::Unsupported { .. }) => Vec::new(),
             Err(error) => return Err(contract_error(error)),
         };
@@ -306,12 +308,22 @@ impl<'a> Reconciler<'a> {
             conflicts: if resolving {
                 resolution_conflicts
                     .iter()
-                    .map(|conflict| conflict.path.display().to_string())
+                    .map(|conflict| ConflictView {
+                        path: conflict.path.display().to_string(),
+                        hunks: conflict.hunks,
+                        sides: conflict.sides,
+                        base: conflict.base,
+                    })
                     .collect()
             } else {
                 conflicted
                     .iter()
-                    .map(|path| path.display().to_string())
+                    .map(|conflict| ConflictView {
+                        path: conflict.path.display().to_string(),
+                        hunks: conflict.hunks,
+                        sides: conflict.sides,
+                        base: conflict.base,
+                    })
                     .collect()
             },
             next: if resolving {

@@ -92,8 +92,8 @@ pub struct WorkspaceBlock {
     pub branch: String,
     /// The sandbox branch tip.
     pub sandbox: String,
-    /// The conflicted paths, when there are any.
-    pub conflicts: Vec<String>,
+    /// The conflicted paths and their counts, when there are any.
+    pub conflicts: Vec<ConflictView>,
     /// The next step the user takes, when one is needed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
@@ -300,7 +300,7 @@ pub struct Deletion {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourceStatus, WorkspaceBlock};
+    use super::{ConflictView, SourceStatus, WorkspaceBlock};
 
     fn block(
         state: &str,
@@ -314,7 +314,15 @@ mod tests {
             synced: "s".to_string(),
             branch: "b".to_string(),
             sandbox: "x".to_string(),
-            conflicts: conflicts.iter().map(|path| path.to_string()).collect(),
+            conflicts: conflicts
+                .iter()
+                .map(|path| ConflictView {
+                    path: path.to_string(),
+                    hunks: 1,
+                    sides: 2,
+                    base: true,
+                })
+                .collect(),
             next: next.map(str::to_string),
             resolution: None,
             dropped: None,
