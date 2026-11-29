@@ -304,7 +304,7 @@ impl<'a> Reconciler<'a> {
             },
             synced: synced.as_str().to_string(),
             branch: branch.as_str().to_string(),
-            sandbox: sandbox.as_str().to_string(),
+            sandbox: Some(sandbox.as_str().to_string()),
             conflicts: if resolving {
                 resolution_conflicts
                     .iter()

@@ -826,7 +826,7 @@ fn block_from_status(status: crate::orchestrator::outcome::SourceStatus) -> Work
         reason: status.reason,
         synced: status.synced,
         branch: status.branch,
-        sandbox: status.sandbox.unwrap_or_default(),
+        sandbox: status.sandbox,
         conflicts: status.conflicts,
         next: status.next,
         resolution: None,
@@ -1614,6 +1614,27 @@ mod tests {
                 "base": false
             }])
         );
+    }
+
+    #[test]
+    fn a_status_block_without_a_sandbox_omits_the_empty_revision() {
+        let status = crate::orchestrator::outcome::SourceStatus {
+            synced: "synced".to_string(),
+            branch: "branch".to_string(),
+            sandbox: None,
+            ours: Some("ours".to_string()),
+            state: "resolving".to_string(),
+            reason: None,
+            next: Some("recover".to_string()),
+            resolution: true,
+            conflicts: Vec::new(),
+        };
+
+        let block = block_from_status(status);
+        let json = serde_json::to_value(block).expect("serialise");
+
+        assert!(json.get("sandbox").is_none(), "{json}");
+        assert_ne!(json["sandbox"], "");
     }
 
     #[test]

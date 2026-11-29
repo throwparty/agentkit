@@ -90,8 +90,9 @@ pub struct WorkspaceBlock {
     pub synced: String,
     /// The shared branch tip.
     pub branch: String,
-    /// The sandbox branch tip.
-    pub sandbox: String,
+    /// The sandbox branch tip, when it is addressable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
     /// The conflicted paths and their counts, when there are any.
     pub conflicts: Vec<ConflictView>,
     /// The next step the user takes, when one is needed.
@@ -313,7 +314,7 @@ mod tests {
             reason: reason.map(str::to_string),
             synced: "s".to_string(),
             branch: "b".to_string(),
-            sandbox: "x".to_string(),
+            sandbox: Some("x".to_string()),
             conflicts: conflicts
                 .iter()
                 .map(|path| ConflictView {
