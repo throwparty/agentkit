@@ -131,6 +131,9 @@ impl<'a> Resolver<'a> {
             .snapshot_before_resolution("litterbox: snapshot before resolution")
             .await?;
 
+        // The shared branch is outside the sandbox lock and can move while the
+        // workspace snapshot runs. Re-read it so a push to a conflicted tip
+        // cannot slip between the first check and `resolve_begin`.
         let branch = self.vcs.tip(&workspace).map_err(contract_error)?;
         self.reject_conflicted_branch(&branch)?;
         let synced = self.vcs.synced(&workspace).map_err(contract_error)?;
