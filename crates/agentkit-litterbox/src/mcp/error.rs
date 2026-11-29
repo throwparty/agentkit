@@ -44,6 +44,15 @@ pub(super) fn map_config(error: ConfigError) -> McpError {
 
 pub(super) fn map_contract(error: Error) -> McpError {
     let mut data = serde_json::json!({ "class": error.class().as_str() });
+    if error.is_retryable() {
+        data["retryable"] = serde_json::Value::Bool(true);
+    }
+    if let Error::Locked { name, path, waited } = &error {
+        data["sandbox"] = serde_json::Value::String(name.clone());
+        data["lock_path"] = serde_json::Value::String(path.display().to_string());
+        data["waited_ms"] = serde_json::Value::from(waited.as_millis() as u64);
+        data["remedy"] = serde_json::Value::String("retry the operation".to_string());
+    }
     if let Error::Paused { name } = &error {
         data["reason"] = serde_json::Value::String(format!("sandbox '{name}' is paused"));
         data["remedy"] = serde_json::Value::String(format!("run `litterbox resume {name}` first"));
@@ -82,8 +91,26 @@ pub(super) fn map_contract(error: Error) -> McpError {
 
 #[cfg(test)]
 mod tests {
-    use super::map_config;
+    use super::{map_config, map_contract};
     use crate::config::{ConfigError, ProvisioningIssue};
+    use crate::sandbox::contract::Error;
+
+    #[test]
+    fn a_lock_timeout_maps_to_a_retryable_conflict_with_wait_context() {
+        let error = map_contract(Error::Locked {
+            name: "demo".to_string(),
+            path: std::path::PathBuf::from("/records/.locks/demo.lock"),
+            waited: std::time::Duration::from_millis(1250),
+        });
+        assert_eq!(error.code, rmcp::model::ErrorCode(-32602));
+        let data = error.data.expect("lock error data");
+        assert_eq!(data["class"], "conflict");
+        assert_eq!(data["retryable"], true);
+        assert_eq!(data["sandbox"], "demo");
+        assert_eq!(data["lock_path"], "/records/.locks/demo.lock");
+        assert_eq!(data["waited_ms"], 1250);
+        assert_eq!(data["remedy"], "retry the operation");
+    }
 
     #[test]
     fn a_config_load_provisioning_issue_keeps_its_fields() {
