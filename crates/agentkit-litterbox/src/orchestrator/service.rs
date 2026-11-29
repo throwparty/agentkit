@@ -2253,6 +2253,12 @@ impl From<SandboxError> for Error {
             SandboxError::SandboxExists { name } => {
                 return Self::Conflict { name: name.clone() };
             }
+            SandboxError::WorkspaceExists { name, path } => {
+                return Self::WorkspaceConflict {
+                    name: name.clone(),
+                    path: path.clone(),
+                };
+            }
             SandboxError::SandboxNotFound { name } => {
                 return Self::NotFound { name: name.clone() };
             }
@@ -2275,6 +2281,9 @@ impl From<VcsError> for SandboxError {
     fn from(error: VcsError) -> Self {
         match error {
             VcsError::Exists { name } => SandboxError::SandboxExists { name },
+            VcsError::WorkspaceExists { name, path } => {
+                SandboxError::WorkspaceExists { name, path }
+            }
             VcsError::NotFound { name } => SandboxError::SandboxNotFound { name },
             VcsError::Io(source) => SandboxError::Io(source),
             other => SandboxError::Vcs {
@@ -2287,6 +2296,7 @@ impl From<VcsError> for SandboxError {
 pub(crate) fn contract_error(error: VcsError) -> Error {
     match error {
         VcsError::Exists { name } => Error::Conflict { name },
+        VcsError::WorkspaceExists { name, path } => Error::WorkspaceConflict { name, path },
         VcsError::NotFound { name } => Error::NotFound { name },
         VcsError::Unsupported {
             operation,
@@ -2323,13 +2333,42 @@ mod seam_tests {
         Backend, BindingSupport, CreateMode, Error, ProvisionStep, ProvisioningClass, ResolvedStep,
         SandboxRecord, WorkspaceBinding,
     };
+    use crate::sandbox::mapping::{FailureClass, SurfaceClass};
     use crate::sandbox::report::State;
     use crate::sandbox::selected::Selected;
     use crate::testing::{TestBackend, TestVcs};
-    use crate::vcs::{HistoryStep, Revision};
+    use crate::vcs::{Error as VcsError, HistoryStep, Revision};
 
     fn scratch() -> TempDir {
         TempDir::new().expect("tempdir")
+    }
+
+    #[test]
+    fn workspace_errors_keep_their_path_and_conflict_class() {
+        let path = PathBuf::from("/state/jj/project/workspaces/demo");
+        let direct = super::contract_error(VcsError::WorkspaceExists {
+            name: "demo".to_string(),
+            path: path.clone(),
+        });
+        let domain: crate::domain::SandboxError = VcsError::WorkspaceExists {
+            name: "demo".to_string(),
+            path: path.clone(),
+        }
+        .into();
+        let through_domain = Error::from(domain);
+
+        for error in [direct, through_domain] {
+            match &error {
+                Error::WorkspaceConflict { name, path: actual } => {
+                    assert_eq!(name, "demo");
+                    assert_eq!(actual, &path);
+                }
+                other => panic!("expected a workspace conflict, got {other:?}"),
+            }
+            assert_eq!(error.class(), FailureClass::Conflict);
+            assert_eq!(error.surface_class(), SurfaceClass::InvalidParams);
+            assert!(error.to_string().contains(&path.display().to_string()));
+        }
     }
 
     fn selected(backend: Arc<TestBackend>) -> Selected {

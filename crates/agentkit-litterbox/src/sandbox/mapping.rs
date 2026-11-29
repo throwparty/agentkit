@@ -77,9 +77,10 @@ impl Error {
     pub fn class(&self) -> FailureClass {
         match self {
             Self::NotFound { .. } => FailureClass::NotFound,
-            Self::Conflict { .. } | Self::Locked { .. } | Self::Paused { .. } => {
-                FailureClass::Conflict
-            }
+            Self::Conflict { .. }
+            | Self::WorkspaceConflict { .. }
+            | Self::Locked { .. }
+            | Self::Paused { .. } => FailureClass::Conflict,
             Self::Unsupported { .. } => FailureClass::Unsupported,
             Self::Denied { .. } => FailureClass::Denied,
             Self::Unavailable { .. } => FailureClass::Unavailable,
