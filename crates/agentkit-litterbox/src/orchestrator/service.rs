@@ -2074,13 +2074,8 @@ impl Sandboxes {
             next: None,
             resolution: resolving,
             conflicts: conflicts
-                .into_iter()
-                .map(|conflict| crate::orchestrator::outcome::ConflictView {
-                    path: conflict.path.to_string_lossy().to_string(),
-                    hunks: conflict.hunks,
-                    sides: conflict.sides,
-                    base: conflict.base,
-                })
+                .iter()
+                .map(crate::orchestrator::outcome::ConflictView::from)
                 .collect(),
         })
     }
