@@ -203,7 +203,7 @@ impl SandboxServer {
                 .source_status(&record.name)
                 .await
                 .map_err(map_contract)?;
-            block = Some(block_from_status(status));
+            block = Some(WorkspaceBlock::from_status(status));
         }
         let inspection = project.inspect(&record.name).await.map_err(map_contract)?;
         let content = ContentBlock::json(inspection)
@@ -816,22 +816,6 @@ fn append_block(
         );
     }
     Ok(())
-}
-
-/// Build the workspace block a create reports when the operation itself did
-/// not carry a reconciliation.
-fn block_from_status(status: crate::orchestrator::outcome::SourceStatus) -> WorkspaceBlock {
-    WorkspaceBlock {
-        state: status.state,
-        reason: status.reason,
-        synced: status.synced,
-        branch: status.branch,
-        sandbox: status.sandbox,
-        conflicts: status.conflicts,
-        next: status.next,
-        resolution: None,
-        dropped: None,
-    }
 }
 
 #[allow(clippy::result_large_err)]
@@ -1580,61 +1564,6 @@ mod tests {
         })
         .expect("serialises");
         assert_eq!(failed["snapshot_error"], "disk full");
-    }
-
-    #[test]
-    fn a_status_block_preserves_the_complete_conflict_view() {
-        let conflict = crate::orchestrator::outcome::ConflictView {
-            path: "src/lib.rs".to_string(),
-            hunks: 3,
-            sides: 2,
-            base: false,
-        };
-        let status = crate::orchestrator::outcome::SourceStatus {
-            synced: "synced".to_string(),
-            branch: "branch".to_string(),
-            sandbox: Some("sandbox".to_string()),
-            ours: None,
-            state: "diverged".to_string(),
-            reason: Some("shared branch is conflicted".to_string()),
-            next: Some("resolve".to_string()),
-            resolution: false,
-            conflicts: vec![conflict.clone()],
-        };
-
-        let block = block_from_status(status);
-
-        assert_eq!(block.conflicts, vec![conflict]);
-        assert_eq!(
-            serde_json::to_value(block).expect("serialise")["conflicts"],
-            serde_json::json!([{
-                "path": "src/lib.rs",
-                "hunks": 3,
-                "sides": 2,
-                "base": false
-            }])
-        );
-    }
-
-    #[test]
-    fn a_status_block_without_a_sandbox_omits_the_empty_revision() {
-        let status = crate::orchestrator::outcome::SourceStatus {
-            synced: "synced".to_string(),
-            branch: "branch".to_string(),
-            sandbox: None,
-            ours: Some("ours".to_string()),
-            state: "resolving".to_string(),
-            reason: None,
-            next: Some("recover".to_string()),
-            resolution: true,
-            conflicts: Vec::new(),
-        };
-
-        let block = block_from_status(status);
-        let json = serde_json::to_value(block).expect("serialise");
-
-        assert!(json.get("sandbox").is_none(), "{json}");
-        assert_ne!(json["sandbox"], "");
     }
 
     #[test]

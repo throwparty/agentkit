@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 use crate::metadata_store::{self, StoredMerge, StoredSandbox};
-use crate::orchestrator::outcome::{ConflictView, ResolutionView, WorkspaceBlock};
+use crate::orchestrator::outcome::{ConflictView, ResolutionView, SourceStatus, WorkspaceBlock};
 use crate::orchestrator::service::contract_error;
 use crate::orchestrator::source::{self, Action, Merge, SourceState, Step};
 use crate::sandbox::contract::{Error, SnapshotSelector, WorkspaceBinding};
@@ -150,25 +150,9 @@ impl<'a> Reconciler<'a> {
             .vcs
             .conflicts_with_base(&working, base.as_ref())
             .map_err(contract_error)?;
-        block.conflicts = conflicts
-            .iter()
-            .map(|conflict| ConflictView {
-                path: conflict.path.display().to_string(),
-                hunks: conflict.hunks,
-                sides: conflict.sides,
-                base: conflict.base,
-            })
-            .collect();
+        block.conflicts = conflicts.iter().map(ConflictView::from).collect();
         if let Some(resolution) = block.resolution.as_mut() {
-            resolution.conflicts = conflicts
-                .iter()
-                .map(|conflict| crate::orchestrator::outcome::ConflictView {
-                    path: conflict.path.display().to_string(),
-                    hunks: conflict.hunks,
-                    sides: conflict.sides,
-                    base: conflict.base,
-                })
-                .collect();
+            resolution.conflicts = conflicts.iter().map(ConflictView::from).collect();
         }
         Ok(())
     }
@@ -284,7 +268,12 @@ impl<'a> Reconciler<'a> {
             Vec::new()
         };
         let held = !conflicted.is_empty() || merge == Merge::Pending;
-        let block = WorkspaceBlock {
+        let conflicts = if resolving {
+            &resolution_conflicts
+        } else {
+            &conflicted
+        };
+        let mut block = WorkspaceBlock::from_status(SourceStatus {
             state: if resolving {
                 "resolving"
             } else if held {
@@ -305,27 +294,13 @@ impl<'a> Reconciler<'a> {
             synced: synced.as_str().to_string(),
             branch: branch.as_str().to_string(),
             sandbox: Some(sandbox.as_str().to_string()),
-            conflicts: if resolving {
-                resolution_conflicts
-                    .iter()
-                    .map(|conflict| ConflictView {
-                        path: conflict.path.display().to_string(),
-                        hunks: conflict.hunks,
-                        sides: conflict.sides,
-                        base: conflict.base,
-                    })
-                    .collect()
-            } else {
-                conflicted
-                    .iter()
-                    .map(|conflict| ConflictView {
-                        path: conflict.path.display().to_string(),
-                        hunks: conflict.hunks,
-                        sides: conflict.sides,
-                        base: conflict.base,
-                    })
-                    .collect()
-            },
+            ours: self
+                .stored
+                .resolution
+                .as_ref()
+                .map(|open| open.ours.clone()),
+            resolution: resolving,
+            conflicts: conflicts.iter().map(ConflictView::from).collect(),
             next: if resolving {
                 Some("resolve the conflicts in the workspace, then finish or abandon".to_string())
             } else if !conflicted.is_empty() {
@@ -338,21 +313,15 @@ impl<'a> Reconciler<'a> {
             } else {
                 None
             },
-            resolution: self.stored.resolution.as_ref().map(|open| ResolutionView {
-                synced: open.synced.clone(),
-                conflicts: resolution_conflicts
-                    .iter()
-                    .map(|conflict| ConflictView {
-                        path: conflict.path.display().to_string(),
-                        hunks: conflict.hunks,
-                        sides: conflict.sides,
-                        base: conflict.base,
-                    })
-                    .collect(),
-                next: "resolve the conflicts in the workspace, then finish or abandon".to_string(),
-            }),
-            dropped: None,
-        };
+        });
+        block.resolution = self.stored.resolution.as_ref().map(|open| ResolutionView {
+            synced: open.synced.clone(),
+            conflicts: resolution_conflicts
+                .iter()
+                .map(ConflictView::from)
+                .collect(),
+            next: "resolve the conflicts in the workspace, then finish or abandon".to_string(),
+        });
 
         Ok((
             state,

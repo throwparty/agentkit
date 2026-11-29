@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::orchestrator::reconcile::Reconciled;
 use crate::orchestrator::source::SourceState;
 use crate::sandbox::contract::{Inspection, SandboxStatus};
-use crate::vcs::Revision;
+use crate::vcs::{Conflict, Revision};
 
 /// What a repair did, carried alongside the operation's own result.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -36,6 +36,17 @@ pub struct ConflictView {
     pub sides: usize,
     /// Whether the conflict has a common ancestor.
     pub base: bool,
+}
+
+impl From<&Conflict> for ConflictView {
+    fn from(conflict: &Conflict) -> Self {
+        Self {
+            path: conflict.path.to_string_lossy().into_owned(),
+            hunks: conflict.hunks,
+            sides: conflict.sides,
+            base: conflict.base,
+        }
+    }
 }
 
 /// The source state a status call reports.
@@ -104,6 +115,26 @@ pub struct WorkspaceBlock {
     /// The sandbox tip adoption dropped, when it dropped one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dropped: Option<String>,
+}
+
+impl WorkspaceBlock {
+    /// Build the common workspace view from a source status.
+    ///
+    /// Operation-specific resolution and adoption details are attached by the
+    /// operation that observed them.
+    pub fn from_status(status: SourceStatus) -> Self {
+        Self {
+            state: status.state,
+            reason: status.reason,
+            synced: status.synced,
+            branch: status.branch,
+            sandbox: status.sandbox,
+            conflicts: status.conflicts,
+            next: status.next,
+            resolution: None,
+            dropped: None,
+        }
+    }
 }
 
 /// One operation's result, plus the repair it performed on the way.
@@ -301,7 +332,10 @@ pub struct Deletion {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::{ConflictView, SourceStatus, WorkspaceBlock};
+    use crate::vcs::Conflict;
 
     fn block(
         state: &str,
@@ -328,6 +362,83 @@ mod tests {
             resolution: None,
             dropped: None,
         }
+    }
+
+    #[test]
+    fn a_conflict_view_preserves_the_vcs_conflict_details() {
+        let conflict = Conflict {
+            path: PathBuf::from("src/lib.rs"),
+            hunks: 3,
+            sides: 4,
+            base: false,
+        };
+
+        assert_eq!(
+            ConflictView::from(&conflict),
+            ConflictView {
+                path: "src/lib.rs".to_string(),
+                hunks: 3,
+                sides: 4,
+                base: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_status_block_preserves_the_complete_conflict_view() {
+        let conflict = ConflictView {
+            path: "src/lib.rs".to_string(),
+            hunks: 3,
+            sides: 2,
+            base: false,
+        };
+        let status = SourceStatus {
+            synced: "synced".to_string(),
+            branch: "branch".to_string(),
+            sandbox: Some("sandbox".to_string()),
+            ours: None,
+            state: "diverged".to_string(),
+            reason: Some("shared branch is conflicted".to_string()),
+            next: Some("resolve".to_string()),
+            resolution: false,
+            conflicts: vec![conflict.clone()],
+        };
+
+        let block = WorkspaceBlock::from_status(status);
+
+        assert_eq!(block.conflicts, vec![conflict]);
+        assert_eq!(
+            serde_json::to_value(block).expect("serialise")["conflicts"],
+            serde_json::json!([{
+                "path": "src/lib.rs",
+                "hunks": 3,
+                "sides": 2,
+                "base": false
+            }])
+        );
+    }
+
+    #[test]
+    fn a_status_block_without_a_sandbox_omits_the_empty_revision() {
+        let status = SourceStatus {
+            synced: "synced".to_string(),
+            branch: "branch".to_string(),
+            sandbox: None,
+            ours: Some("ours".to_string()),
+            state: "resolving".to_string(),
+            reason: None,
+            next: Some("recover".to_string()),
+            resolution: true,
+            conflicts: Vec::new(),
+        };
+
+        let block = WorkspaceBlock::from_status(status);
+        let json = serde_json::to_value(&block).expect("serialise");
+
+        assert!(json.get("sandbox").is_none(), "{json}");
+        assert_ne!(json["sandbox"], "");
+        assert!(block.resolution.is_none());
+        assert!(block.dropped.is_none());
     }
 
     #[test]
