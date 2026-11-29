@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::sandbox::contract::{BindingSupport, SnapshotSelector};
+use crate::testing::CallLog;
 use crate::vcs::{
     Begun, Capabilities, Conflict, ConflictModel, ConflictSides, Error, ExportSupport, Finished,
     HistoryStep, Merge, Prepared, Report, Restored, Revision, Staged, TreeId, Vcs, Workspace,
@@ -76,6 +77,7 @@ impl Default for TestVcs {
 /// A VCS that records the calls the orchestrator makes.
 pub struct TestVcs {
     state: Mutex<State>,
+    calls: CallLog,
 }
 
 impl TestVcs {
@@ -92,7 +94,19 @@ impl TestVcs {
                 ancestor: true,
                 ..State::default()
             }),
+            calls: CallLog::default(),
         }
+    }
+
+    /// Share a call sequence with another test double.
+    pub fn with_call_log(mut self, calls: CallLog) -> Self {
+        self.calls = calls;
+        self
+    }
+
+    /// The call sequence shared with another test double.
+    pub fn calls(&self) -> CallLog {
+        self.calls.clone()
     }
 
     /// Configure the names `sandboxes` returns.
@@ -494,6 +508,7 @@ impl Vcs for TestVcs {
         _staging: &Path,
         message: &str,
     ) -> Result<Revision, Error> {
+        self.calls.record(format!("snapshot:{message}"));
         let mut state = self.state();
         state
             .snapshots
@@ -513,6 +528,7 @@ impl Vcs for TestVcs {
     }
 
     fn delete_branch(&self, sandbox: &str) -> Result<(), Error> {
+        self.calls.record(format!("delete-branch:{sandbox}"));
         self.state().deleted.push(sandbox.to_string());
         Ok(())
     }
@@ -762,7 +778,8 @@ impl Vcs for TestVcs {
         Ok(())
     }
 
-    fn staging(&self, _workspace: &Workspace) -> Option<PathBuf> {
+    fn staging(&self, workspace: &Workspace) -> Option<PathBuf> {
+        self.calls.record(format!("staging:{}", workspace.branch()));
         self.state().staging.clone()
     }
 }

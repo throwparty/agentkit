@@ -48,6 +48,7 @@ pub struct Sandboxes {
     binding: Option<WorkspaceBinding>,
     pub(super) project_slug: String,
     records_dir: std::path::PathBuf,
+    lock_policy: lock::Policy,
     fixed: Option<Selected>,
     /// Where materialised workspaces are staged, when a test overrides it.
     pub(super) staging_root: Option<PathBuf>,
@@ -101,6 +102,7 @@ impl Sandboxes {
             binding,
             project_slug,
             records_dir,
+            lock_policy: lock::Policy::default(),
             fixed: None,
             staging_root: None,
         })
@@ -160,6 +162,7 @@ impl Sandboxes {
             binding: Some(WorkspaceBinding::Copied),
             project_slug,
             records_dir,
+            lock_policy: lock::Policy::default(),
             fixed: Some(fixed),
             staging_root: None,
         }
@@ -179,6 +182,13 @@ impl Sandboxes {
         self
     }
 
+    /// Inject lock timing for deterministic contention tests.
+    #[cfg(test)]
+    pub(crate) fn with_lock_policy(mut self, policy: lock::Policy) -> Self {
+        self.lock_policy = policy;
+        self
+    }
+
     /// Put staged workspaces under `root` instead of the data directory.
     #[cfg(test)]
     pub fn with_staging_root(mut self, root: PathBuf) -> Self {
@@ -194,6 +204,10 @@ impl Sandboxes {
     /// The directory this project's records live in.
     pub fn records_dir(&self) -> &Path {
         &self.records_dir
+    }
+
+    async fn acquire_lock(&self, name: &str) -> Result<lock::Guard, Error> {
+        lock::acquire_with_policy(&self.records_dir, name, self.lock_policy).await
     }
 
     /// The binding this create will use.
@@ -230,13 +244,14 @@ impl Sandboxes {
     /// Create a sandbox, or repair one whose compute is missing.
     pub async fn create(&self, name: &str) -> Result<Performed<SandboxRecord>, Error> {
         let name = self.valid_name(name)?;
+        let _lock = self.acquire_lock(&name).await?;
         if let Some(loaded) = metadata_store::load_sandbox_at(&self.records_dir, &name)? {
             match loaded {
                 LoadedSandbox::Current(stored) => {
                     let selected = self.select_for(&stored.sandbox, "create a sandbox").await?;
                     let inspection = selected.core().inspect(&stored.sandbox).await?;
                     if inspection.status == SandboxStatus::Missing {
-                        let recovery = self.repair(&name, &selected).await?;
+                        let recovery = self.repair_locked(&name, &selected).await?;
                         let stored = self.stored(&name)?;
                         return Ok(Performed::repaired(stored.sandbox, recovery));
                     }
@@ -420,12 +435,6 @@ impl Sandboxes {
             "resolved the provisioning sequence"
         );
         Ok(provision)
-    }
-
-    /// Repair a missing sandbox through the backend's reuse mode.
-    async fn repair(&self, name: &str, selected: &Selected) -> Result<Recovery, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
-        self.repair_locked(name, selected).await
     }
 
     /// The repair body, for callers that already hold the sandbox lock.
@@ -626,7 +635,7 @@ impl Sandboxes {
         name: &str,
         policy: PausedPolicy,
     ) -> Result<Option<Recovery>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         self.ensure_live_locked(name, policy).await
     }
 
@@ -687,6 +696,7 @@ impl Sandboxes {
     /// Delete a sandbox: compute first, then the branch, each half idempotent.
     pub async fn delete(&self, name: &str, guards: DeleteGuards) -> Result<Deletion, Error> {
         let name = self.valid_name(name)?;
+        let _lock = self.acquire_lock(&name).await?;
 
         match metadata_store::load_sandbox_at(&self.records_dir, &name)? {
             Some(LoadedSandbox::Current(stored)) => {
@@ -889,7 +899,7 @@ impl Sandboxes {
         name: &str,
         command: &[String],
     ) -> Result<Performed<Execution>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self.select_for(&stored.sandbox, "run a command").await?;
@@ -958,18 +968,26 @@ impl Sandboxes {
 
     /// Pause a sandbox, when its mechanism can.
     pub async fn pause(&self, name: &str) -> Result<(), Error> {
-        let stored = self.stored(name)?;
-        let selected = self.select_for(&stored.sandbox, "pause").await?;
-        let lifecycle = selected.lifecycle_or_unsupported("pause")?;
-        lifecycle.pause(&stored.sandbox).await
+        let name = self.valid_name(name)?;
+        let _lock = self.acquire_lock(&name).await?;
+        let stored = self.stored(&name)?;
+        self.pause_stored(&stored).await
     }
 
     /// Resume a paused sandbox, when its mechanism can.
     pub async fn resume(&self, name: &str) -> Result<(), Error> {
-        let stored = self.stored(name)?;
+        let name = self.valid_name(name)?;
+        let _lock = self.acquire_lock(&name).await?;
+        let stored = self.stored(&name)?;
         let selected = self.select_for(&stored.sandbox, "resume").await?;
         let lifecycle = selected.lifecycle_or_unsupported("resume")?;
         lifecycle.resume(&stored.sandbox).await
+    }
+
+    async fn pause_stored(&self, stored: &StoredSandbox) -> Result<(), Error> {
+        let selected = self.select_for(&stored.sandbox, "pause").await?;
+        let lifecycle = selected.lifecycle_or_unsupported("pause")?;
+        lifecycle.pause(&stored.sandbox).await
     }
 
     /// Every sandbox in this project, records first.
@@ -1017,30 +1035,68 @@ impl Sandboxes {
 
     /// Pause every sandbox in this project, skipping any that have gone.
     pub async fn pause_listed(&self) -> Result<crate::orchestrator::PauseSummary, Error> {
-        let listing = self.list()?;
-        let selected = self.selected_for_operation("pause").await?;
-        let lifecycle = selected.lifecycle_or_unsupported("pause")?;
+        let mut names: Vec<String> = self
+            .list()?
+            .sandboxes
+            .into_iter()
+            .map(|record| record.name)
+            .collect();
+        names.sort();
 
         let mut summary = crate::orchestrator::PauseSummary::default();
-        let mut owned = Vec::new();
-        for record in listing.sandboxes {
-            match self.ensure_owned(&record, selected.name(), "pause") {
-                Ok(()) => owned.push(record),
+        for name in names {
+            let guard = match self.acquire_lock(&name).await {
+                Ok(guard) => guard,
+                Err(error @ Error::Locked { .. }) => {
+                    tracing::warn!(sandbox = %name, %error, "the sandbox could not be paused");
+                    summary.failures.push(format!("{name}: {error}"));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+
+            // The enumeration is only a list of names. Reload the record and
+            // revalidate ownership while holding this name's guard.
+            let stored = match self.stored(&name) {
+                Ok(stored) => stored,
                 Err(error) => {
-                    summary.skipped += 1;
-                    tracing::warn!(
-                        sandbox = %record.name,
-                        %error,
-                        "the sandbox belongs elsewhere and was skipped"
-                    );
+                    drop(guard);
+                    if error.is_not_found() {
+                        summary.skipped += 1;
+                    } else {
+                        tracing::warn!(sandbox = %name, %error, "the sandbox could not be paused");
+                        summary.failures.push(format!("{name}: {error}"));
+                    }
+                    continue;
+                }
+            };
+            let selected_name = self
+                .fixed
+                .as_ref()
+                .map(|selected| selected.name().to_string())
+                .unwrap_or_else(|| backends::selected_name(&self.config).to_string());
+            if let Err(error) = self.ensure_owned(&stored.sandbox, &selected_name, "pause") {
+                summary.skipped += 1;
+                tracing::warn!(
+                    sandbox = %name,
+                    %error,
+                    "the sandbox belongs elsewhere and was skipped"
+                );
+                drop(guard);
+                continue;
+            }
+
+            let result = self.pause_stored(&stored).await;
+            drop(guard);
+            match result {
+                Ok(()) => summary.paused += 1,
+                Err(error) if error.is_not_found() => summary.skipped += 1,
+                Err(error) => {
+                    tracing::warn!(sandbox = %name, %error, "the sandbox could not be paused");
+                    summary.failures.push(format!("{name}: {error}"));
                 }
             }
         }
-
-        let paused = crate::orchestrator::bulk::pause_all(&owned, lifecycle.as_ref()).await;
-        summary.paused = paused.paused;
-        summary.skipped += paused.skipped;
-        summary.failures = paused.failures;
         Ok(summary)
     }
 
@@ -1745,7 +1801,7 @@ impl Sandboxes {
         step: &str,
         flags: RestoreFlags,
     ) -> Result<HistoryRestore, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let stored = self.stored(name)?;
         let selected = self.select_for(&stored.sandbox, "restore").await?;
         let restorer = Restorer::new(&self.vcs, &stored, &selected, &self.records_dir);
@@ -1888,7 +1944,7 @@ impl Sandboxes {
 
     /// Begin resolving a conflict inside the sandbox.
     pub(crate) async fn begin_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -1902,7 +1958,7 @@ impl Sandboxes {
 
     /// Finish a resolution, failing while the working copy still conflicts.
     pub(crate) async fn finish_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -1917,7 +1973,7 @@ impl Sandboxes {
         &self,
         name: &str,
     ) -> Result<Performed<Resolved>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2071,7 +2127,7 @@ impl Sandboxes {
         source: &std::path::Path,
         destination: &str,
     ) -> Result<Performed<()>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2118,7 +2174,7 @@ impl Sandboxes {
         source: &str,
         destination: &std::path::Path,
     ) -> Result<Performed<()>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2137,7 +2193,7 @@ impl Sandboxes {
 
     /// Download the workspace and commit it to the sandbox's snapshot branch.
     pub async fn snapshot(&self, name: &str, message: &str) -> Result<Performed<()>, Error> {
-        let _lock = lock::acquire(&self.records_dir, name).await?;
+        let _lock = self.acquire_lock(name).await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -2232,7 +2288,7 @@ mod seam_tests {
     use crate::orchestrator::history::{RestoreFlags, WorkspaceOutcome};
     use crate::orchestrator::outcome::DeleteGuards;
     use crate::sandbox::contract::{
-        Backend, BindingSupport, Error, ProvisionStep, ProvisioningClass, ResolvedStep,
+        Backend, BindingSupport, CreateMode, Error, ProvisionStep, ProvisioningClass, ResolvedStep,
         SandboxRecord, WorkspaceBinding,
     };
     use crate::sandbox::report::State;
@@ -2603,6 +2659,23 @@ mod seam_tests {
             metadata_store::LoadedSandbox::Current(stored) => *stored,
             metadata_store::LoadedSandbox::Corrupt { .. } => panic!("corrupt record"),
         }
+    }
+
+    fn test_lock_policy(timeout: std::time::Duration) -> crate::orchestrator::lock::Policy {
+        crate::orchestrator::lock::Policy {
+            timeout,
+            retry_interval: std::time::Duration::from_millis(1),
+            contention_warning: std::time::Duration::from_millis(1),
+        }
+    }
+
+    fn assert_pending<F>(future: std::pin::Pin<&mut F>)
+    where
+        F: std::future::Future,
+    {
+        let waker = std::task::Waker::noop();
+        let mut context = std::task::Context::from_waker(waker);
+        assert!(future.poll(&mut context).is_pending());
     }
 
     fn orchestrator_vcs(
@@ -4515,6 +4588,177 @@ mod seam_tests {
         assert_eq!(summary.paused, 1);
         assert_eq!(summary.skipped, 1, "the foreign record is counted");
         assert!(summary.is_complete());
+    }
+
+    #[tokio::test]
+    async fn create_on_missing_holds_one_guard_and_repairs_only_once() {
+        let records = TempDir::new().expect("records");
+        let calls = crate::testing::CallLog::default();
+        let mut backend = TestBackend::new().with_call_log(calls.clone());
+        let create_gate = backend.gate_create();
+        let backend = Arc::new(backend);
+        let vcs = Arc::new(TestVcs::new().with_call_log(calls.clone()));
+        let sandboxes = Arc::new(
+            orchestrator_vcs(records.path(), backend.clone(), vcs)
+                .with_lock_policy(test_lock_policy(std::time::Duration::from_secs(1))),
+        );
+
+        let initial = {
+            let sandboxes = sandboxes.clone();
+            tokio::spawn(async move { sandboxes.create("demo").await })
+        };
+        create_gate.started().await;
+        create_gate.release();
+        initial.await.expect("join").expect("initial create");
+        backend.mark_missing("demo");
+
+        let repair = {
+            let sandboxes = sandboxes.clone();
+            tokio::spawn(async move { sandboxes.create("demo").await })
+        };
+        create_gate.started().await;
+        let mut second = Box::pin(sandboxes.create("demo"));
+        assert_pending(second.as_mut());
+        create_gate.release();
+
+        let repaired = repair.await.expect("join").expect("repair");
+        assert_eq!(repaired.recovery.expect("recovery").action, "created");
+        let conflict = second.await.expect_err("the repaired name now exists");
+        assert!(matches!(conflict, Error::Conflict { .. }), "{conflict:?}");
+        assert_eq!(backend.requests().len(), 2, "fresh create plus one repair");
+        assert_eq!(
+            backend
+                .requests()
+                .iter()
+                .map(|request| request.mode)
+                .collect::<Vec<_>>(),
+            vec![CreateMode::Fresh, CreateMode::ReuseExisting]
+        );
+        assert_eq!(
+            calls
+                .entries()
+                .iter()
+                .filter(|entry| entry.starts_with("create:"))
+                .count(),
+            2,
+            "the waiter observes active instead of repairing again"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_waits_for_the_guard_for_current_corrupt_and_missing_records() {
+        for state in ["current", "corrupt", "missing"] {
+            let records = TempDir::new().expect("records");
+            let calls = crate::testing::CallLog::default();
+            let backend = Arc::new(TestBackend::new().with_call_log(calls.clone()));
+            let vcs = Arc::new(TestVcs::new().with_call_log(calls.clone()));
+            let sandboxes = orchestrator_vcs(records.path(), backend.clone(), vcs.clone())
+                .with_lock_policy(test_lock_policy(std::time::Duration::ZERO));
+            if state == "current" {
+                sandboxes.create("demo").await.expect("create");
+            }
+            if state == "corrupt" {
+                std::fs::write(records.path().join("demo.toml"), "not = [valid")
+                    .expect("corrupt record");
+            }
+            calls.clear();
+            let guard = crate::orchestrator::lock::acquire(records.path(), "demo")
+                .await
+                .expect("held guard");
+
+            let error = sandboxes
+                .delete("demo", DeleteGuards::ALL)
+                .await
+                .expect_err("delete must wait for the per-name guard");
+            assert!(matches!(error, Error::Locked { .. }), "{state}: {error:?}");
+            assert!(
+                calls.entries().is_empty(),
+                "{state}: no VCS or backend read"
+            );
+            assert!(vcs.deleted().is_empty(), "{state}: no branch mutation");
+            assert!(backend.deletes().is_empty(), "{state}: no compute mutation");
+            drop(guard);
+        }
+    }
+
+    #[tokio::test]
+    async fn bulk_pause_sorts_names_and_a_locked_name_does_not_block_the_rest() {
+        let records = TempDir::new().expect("records");
+        let calls = crate::testing::CallLog::default();
+        let backend = Arc::new(TestBackend::new().with_call_log(calls.clone()));
+        let vcs = Arc::new(TestVcs::new().with_call_log(calls.clone()));
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs)
+            .with_lock_policy(test_lock_policy(std::time::Duration::ZERO));
+        for name in ["zeta", "alpha", "middle"] {
+            sandboxes.create(name).await.expect("create");
+        }
+        calls.clear();
+        let guard = crate::orchestrator::lock::acquire(records.path(), "alpha")
+            .await
+            .expect("held guard");
+
+        let summary = sandboxes.pause_listed().await.expect("bulk pause");
+
+        assert_eq!(summary.paused, 2);
+        assert_eq!(summary.skipped, 0);
+        assert_eq!(summary.failures.len(), 1, "{summary:?}");
+        assert!(summary.failures[0].contains("alpha"), "{summary:?}");
+        assert!(summary.failures[0].contains("timed out"), "{summary:?}");
+        assert_eq!(
+            calls.entries(),
+            vec!["pause:middle".to_string(), "pause:zeta".to_string()]
+        );
+        drop(guard);
+    }
+
+    #[tokio::test]
+    async fn pause_and_resume_exclude_running_exec() {
+        for operation in ["pause", "resume"] {
+            let records = TempDir::new().expect("records");
+            let calls = crate::testing::CallLog::default();
+            let mut backend = TestBackend::new().with_call_log(calls.clone());
+            let exec_gate = backend.gate_exec();
+            let backend = Arc::new(backend);
+            let vcs = Arc::new(
+                TestVcs::new()
+                    .with_observed_tree("edited")
+                    .with_call_log(calls.clone()),
+            );
+            let sandboxes = Arc::new(
+                orchestrator_vcs(records.path(), backend, vcs)
+                    .with_lock_policy(test_lock_policy(std::time::Duration::from_secs(1))),
+            );
+            sandboxes.create("demo").await.expect("create");
+            calls.clear();
+
+            let executing = {
+                let sandboxes = sandboxes.clone();
+                tokio::spawn(async move { sandboxes.exec("demo", &["true".to_string()]).await })
+            };
+            exec_gate.started().await;
+            let mut waiting = Box::pin(async {
+                match operation {
+                    "pause" => sandboxes.pause("demo").await,
+                    "resume" => sandboxes.resume("demo").await,
+                    _ => unreachable!(),
+                }
+            });
+            assert_pending(waiting.as_mut());
+            exec_gate.release();
+            executing.await.expect("join").expect("exec");
+            waiting.await.expect("lifecycle operation");
+
+            assert_eq!(
+                calls.entries(),
+                vec![
+                    "exec:demo:start".to_string(),
+                    "exec:demo:end".to_string(),
+                    "snapshot:litterbox: snapshot after a command".to_string(),
+                    format!("{operation}:demo"),
+                ],
+                "{operation} cannot interleave with exec or its snapshot"
+            );
+        }
     }
 
     #[tokio::test]
