@@ -32,6 +32,8 @@ pub enum ResolutionPhase {
     /// The workspace holds the conflict and the agent can resolve it.
     #[default]
     Resolving,
+    /// The resolved revision is fixed and the branch updates are resuming.
+    Finishing,
 }
 
 /// A resolution the agent is working on in the sandbox.
@@ -64,6 +66,10 @@ pub struct StoredResolution {
     /// after `begin` cannot be replaced by a resolution that never saw it.
     #[serde(default)]
     pub theirs: String,
+    /// The clean working-copy revision captured before the first branch write.
+    /// A finishing retry uses this revision even if the working copy has moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
 }
 
 /// A sandbox as persisted: the contract's record plus the branch it was paired

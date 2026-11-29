@@ -7,12 +7,39 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::sandbox::contract::{BindingSupport, SnapshotSelector};
-use crate::testing::CallLog;
+use crate::testing::{CallLog, FaultPoint};
 use crate::vcs::{
     Begun, Capabilities, Conflict, ConflictModel, ConflictSides, Error, ExportSupport, Finished,
     HistoryStep, Merge, Prepared, Report, Restored, Revision, Staged, TreeId, Vcs, Workspace,
     git_common,
 };
+
+/// A VCS operation that accepts a per-instance injected fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    /// Materialise a revision into a staging directory.
+    Materialise,
+    /// Snapshot a staged workspace.
+    Snapshot,
+    /// Create the conflict merge.
+    ResolveBegin,
+    /// Restore the pre-resolution revision.
+    ResolveAbandon,
+    /// Read the mutable working-copy revision.
+    WorkingCopyTip,
+    /// Advance the shared branch.
+    Advance,
+    /// Move the saved sandbox tip.
+    SetSandboxTip,
+    /// Move the synced revision.
+    SetSynced,
+    /// Restore the shared and sandbox refs.
+    Restore,
+    /// Read the sides of one conflicted path.
+    ConflictSides,
+    /// Read one side's content.
+    Blob,
+}
 
 /// How `prepare` should fail, if at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,8 +82,10 @@ struct State {
     failure: Failure,
     snapshot_fails: bool,
     sides: Option<ConflictSides>,
+    faults: Vec<(Operation, FaultPoint)>,
 
     resolution: String,
+    working_copy: Option<String>,
     masked: Vec<String>,
     bound: Vec<String>,
     bindings: Option<BindingSupport>,
@@ -385,6 +414,36 @@ impl TestVcs {
         self.state().tip = revision.to_string();
     }
 
+    /// Move only the mutable working-copy revision, leaving the saved tip alone.
+    pub fn move_working_copy(&self, revision: &str) {
+        self.state().working_copy = Some(revision.to_string());
+    }
+
+    /// Fail the next matching operation on this TestVcs instance.
+    pub fn fail_once(&self, operation: Operation, point: FaultPoint) {
+        self.state().faults.push((operation, point));
+    }
+
+    fn take_fault(
+        &self,
+        state: &mut State,
+        operation: Operation,
+        point: FaultPoint,
+    ) -> Result<(), Error> {
+        if let Some(index) = state
+            .faults
+            .iter()
+            .position(|candidate| *candidate == (operation, point))
+        {
+            state.faults.remove(index);
+            return Err(Error::Backend {
+                operation: format!("{operation:?}"),
+                message: format!("injected {point:?} fault for {operation:?}"),
+            });
+        }
+        Ok(())
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().expect("TestVcs mutex")
     }
@@ -485,11 +544,13 @@ impl Vcs for TestVcs {
     ) -> Result<(), Error> {
         self.calls
             .record(format!("materialise:{}", revision.as_str()));
-        self.state().materialised.push((
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::Before)?;
+        state.materialised.push((
             workspace.branch().as_str().to_string(),
             revision.as_str().to_string(),
         ));
-        Ok(())
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::After)
     }
 
     fn snapshot_filter(
@@ -512,6 +573,7 @@ impl Vcs for TestVcs {
     ) -> Result<Revision, Error> {
         self.calls.record(format!("snapshot:{message}"));
         let mut state = self.state();
+        self.take_fault(&mut state, Operation::Snapshot, FaultPoint::Before)?;
         state
             .snapshots
             .push((workspace.branch().as_str().to_string(), message.to_string()));
@@ -522,6 +584,8 @@ impl Vcs for TestVcs {
             });
         }
         state.sandbox_tip = "snapshot".to_string();
+        state.working_copy = Some("snapshot".to_string());
+        self.take_fault(&mut state, Operation::Snapshot, FaultPoint::After)?;
         Ok(Revision::new("snapshot"))
     }
 
@@ -569,8 +633,11 @@ impl Vcs for TestVcs {
     }
 
     fn set_synced(&self, _workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
-        self.state().synced_set.push(revision.as_str().to_string());
-        Ok(())
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::SetSynced, FaultPoint::Before)?;
+        state.synced_set.push(revision.as_str().to_string());
+        state.synced = revision.as_str().to_string();
+        self.take_fault(&mut state, Operation::SetSynced, FaultPoint::After)
     }
 
     fn merge(
@@ -583,15 +650,24 @@ impl Vcs for TestVcs {
     }
 
     fn resolve_begin(&self, _workspace: &Workspace) -> Result<Begun, Error> {
-        let revision = self.state().resolution.clone();
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::ResolveBegin, FaultPoint::Before)?;
+        let revision = state.resolution.clone();
         self.calls.record(format!("resolve-begin:{revision}"));
-        self.state().sandbox_tip = revision.clone();
+        state.sandbox_tip = revision.clone();
+        state.working_copy = Some(revision.clone());
+        self.take_fault(&mut state, Operation::ResolveBegin, FaultPoint::After)?;
         Ok(Begun {
             revision: Revision::new(revision),
         })
     }
 
     fn resolve_abandon(&self, _workspace: &Workspace, ours: &Revision) -> Result<Revision, Error> {
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::ResolveAbandon, FaultPoint::Before)?;
+        state.sandbox_tip = ours.as_str().to_string();
+        state.working_copy = Some(ours.as_str().to_string());
+        self.take_fault(&mut state, Operation::ResolveAbandon, FaultPoint::After)?;
         Ok(Revision::new(ours.as_str().to_string()))
     }
 
@@ -609,13 +685,23 @@ impl Vcs for TestVcs {
         _path: &Path,
         _base: Option<&Revision>,
     ) -> Result<ConflictSides, Error> {
-        Ok(self.sides())
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::ConflictSides, FaultPoint::Before)?;
+        let sides = state.sides.clone().unwrap_or(ConflictSides {
+            base: Some(TreeId::new("base-tree")),
+            ours: TreeId::new("ours-tree"),
+            theirs: TreeId::new("theirs-tree"),
+        });
+        self.take_fault(&mut state, Operation::ConflictSides, FaultPoint::After)?;
+        Ok(sides)
     }
 
     fn blob(&self, tree: &TreeId, path: &Path) -> Result<Option<Vec<u8>>, Error> {
-        Ok(Some(
-            format!("{} from {}", path.display(), tree.as_str()).into_bytes(),
-        ))
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Blob, FaultPoint::Before)?;
+        let bytes = format!("{} from {}", path.display(), tree.as_str()).into_bytes();
+        self.take_fault(&mut state, Operation::Blob, FaultPoint::After)?;
+        Ok(Some(bytes))
     }
 
     fn resolve(&self, _revision: &Revision, _paths: &[PathBuf]) -> Result<Revision, Error> {
@@ -632,6 +718,7 @@ impl Vcs for TestVcs {
 
     fn restore(&self, _workspace: &Workspace, revision: &Revision) -> Result<Restored, Error> {
         let mut state = self.state();
+        self.take_fault(&mut state, Operation::Restore, FaultPoint::Before)?;
         let previous = state.tip.clone();
         state
             .restored
@@ -639,6 +726,8 @@ impl Vcs for TestVcs {
         state.tip = revision.as_str().to_string();
         state.sandbox_tip = revision.as_str().to_string();
         state.synced = revision.as_str().to_string();
+        state.working_copy = Some(revision.as_str().to_string());
+        self.take_fault(&mut state, Operation::Restore, FaultPoint::After)?;
         Ok(Restored {
             revision: revision.clone(),
             created: true,
@@ -684,9 +773,29 @@ impl Vcs for TestVcs {
         Ok(Revision::new(state.sandbox_tip.clone()))
     }
 
+    fn working_copy_tip(&self, workspace: &Workspace) -> Result<Revision, Error> {
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::WorkingCopyTip, FaultPoint::Before)?;
+        let revision = state
+            .working_copy
+            .clone()
+            .unwrap_or_else(|| state.sandbox_tip.clone());
+        self.take_fault(&mut state, Operation::WorkingCopyTip, FaultPoint::After)?;
+        if state.sandbox_absent {
+            return Err(Error::NotFound {
+                name: workspace.branch().to_string(),
+            });
+        }
+        Ok(Revision::new(revision))
+    }
+
     fn set_sandbox_tip(&self, _workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
-        self.state().sandbox_set.push(revision.as_str().to_string());
-        Ok(())
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::SetSandboxTip, FaultPoint::Before)?;
+        state.sandbox_set.push(revision.as_str().to_string());
+        state.sandbox_tip = revision.as_str().to_string();
+        state.working_copy = Some(revision.as_str().to_string());
+        self.take_fault(&mut state, Operation::SetSandboxTip, FaultPoint::After)
     }
 
     fn advance(
@@ -696,11 +805,13 @@ impl Vcs for TestVcs {
         expected: &Revision,
     ) -> Result<(), Error> {
         let mut state = self.state();
+        self.take_fault(&mut state, Operation::Advance, FaultPoint::Before)?;
         if expected.as_str() != state.tip {
             return Err(Error::Raced);
         }
         state.advanced.push(revision.as_str().to_string());
-        Ok(())
+        state.tip = revision.as_str().to_string();
+        self.take_fault(&mut state, Operation::Advance, FaultPoint::After)
     }
 
     fn deleted_paths(&self, from: &TreeId, to: &TreeId) -> Result<Vec<PathBuf>, Error> {
