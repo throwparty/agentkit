@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::config::Config;
-use crate::domain::SandboxError;
+use crate::domain::{SandboxError, ScmMode};
 use crate::metadata_store;
 
 /// The project slug from configuration, or the directory name.
@@ -12,14 +12,42 @@ pub fn resolve_project_slug(config: &Config) -> Result<String, SandboxError> {
     Ok(format!("{}-{}", base_slug(config)?, namespace_suffix()))
 }
 
-/// The backend a record names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RecordedSource {
-    /// The VCS tool that owns the sandbox's source.
-    pub tool: String,
-    /// Whether the Git branch lives in a bare clone rather than the host
-    /// repository.
-    pub remote: bool,
+/// The backend and backend-specific storage a record names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum RecordedSource {
+    /// A Git branch in the host repository or the project's bare clone.
+    Git { mode: ScmMode },
+    /// A jj branch in the project's clone.
+    Jj,
+    /// A tool this build cannot serve, retained so composition can name it.
+    Unsupported { tool: String },
+}
+
+impl RecordedSource {
+    /// The persisted VCS tool name.
+    pub fn tool(&self) -> &str {
+        match self {
+            Self::Git { .. } => "git",
+            Self::Jj => "jj",
+            Self::Unsupported { tool } => tool,
+        }
+    }
+
+    fn from_stored(stored: &metadata_store::StoredSandbox) -> Self {
+        match stored.vcs() {
+            "git" => Self::Git {
+                mode: if stored.remote {
+                    ScmMode::Remote
+                } else {
+                    ScmMode::Direct
+                },
+            },
+            "jj" => Self::Jj,
+            tool => Self::Unsupported {
+                tool: tool.to_string(),
+            },
+        }
+    }
 }
 
 /// The backend a named sandbox records, when the record can be read.
@@ -37,10 +65,9 @@ pub fn recorded_tool(config: &Config, name: &str) -> Result<Option<RecordedSourc
 pub fn recorded_tool_in(dir: &Path, name: &str) -> Result<Option<RecordedSource>, SandboxError> {
     let name = crate::domain::slugify_name(name)?;
     Ok(match metadata_store::load_sandbox_at(dir, &name) {
-        Ok(Some(metadata_store::LoadedSandbox::Current(stored))) => Some(RecordedSource {
-            tool: stored.vcs().to_string(),
-            remote: stored.remote,
-        }),
+        Ok(Some(metadata_store::LoadedSandbox::Current(stored))) => {
+            Some(RecordedSource::from_stored(&stored))
+        }
         _ => None,
     })
 }
@@ -99,7 +126,7 @@ fn directory_slug() -> String {
 mod tests {
     use super::{RecordedSource, namespace_suffix, recorded_tool_in, resolve_project_slug};
     use crate::config::{Config, ProjectConfig};
-    use crate::domain::SandboxError;
+    use crate::domain::{SandboxError, ScmMode};
     use crate::metadata_store::{StoredSandbox, store_sandbox_at};
     use crate::sandbox::contract::SandboxRecord;
     use tempfile::TempDir;
@@ -174,10 +201,39 @@ mod tests {
 
         assert_eq!(
             recorded_tool_in(records.path(), "demo").expect("lookup"),
-            Some(RecordedSource {
-                tool: "jj".to_string(),
-                remote: true,
-            })
+            Some(RecordedSource::Jj)
+        );
+    }
+
+    #[test]
+    fn stored_git_modes_and_unsupported_tools_keep_their_own_vocabulary() {
+        let mut record = stored("demo");
+        record.vcs = Some("git".to_string());
+        record.remote = false;
+        assert_eq!(
+            RecordedSource::from_stored(&record),
+            RecordedSource::Git {
+                mode: ScmMode::Direct,
+            }
+        );
+
+        record.remote = true;
+        assert_eq!(
+            RecordedSource::from_stored(&record),
+            RecordedSource::Git {
+                mode: ScmMode::Remote,
+            }
+        );
+
+        record.vcs = Some("jj".to_string());
+        assert_eq!(RecordedSource::from_stored(&record), RecordedSource::Jj);
+
+        record.vcs = Some("hg".to_string());
+        assert_eq!(
+            RecordedSource::from_stored(&record),
+            RecordedSource::Unsupported {
+                tool: "hg".to_string(),
+            }
         );
     }
 
