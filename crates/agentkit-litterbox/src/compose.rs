@@ -515,12 +515,19 @@ mod tests {
     #[test]
     fn a_recorded_tool_wins_over_the_selection() {
         let records = TempDir::new().expect("records");
-        crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored("demo", Some("jj")))
-            .expect("store");
+        crate::metadata_store::store_sandbox_at(
+            records.path(),
+            "demo",
+            &stored("demo", Some("jj")),
+        )
+        .expect("store");
         let mut config = selected_config("git");
         let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
 
-        assert_eq!(recorded.as_ref().map(|recorded| recorded.tool.as_str()), Some("jj"));
+        assert_eq!(
+            recorded.as_ref().map(|recorded| recorded.tool.as_str()),
+            Some("jj")
+        );
         assert_eq!(
             super::tool_for(&mut config, recorded.as_ref(), Some("demo")).expect("tool"),
             "jj"
@@ -581,8 +588,12 @@ mod tests {
     #[test]
     fn a_recorded_tool_without_a_backend_is_refused() {
         let records = TempDir::new().expect("records");
-        crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored("demo", Some("hg")))
-            .expect("store");
+        crate::metadata_store::store_sandbox_at(
+            records.path(),
+            "demo",
+            &stored("demo", Some("hg")),
+        )
+        .expect("store");
         let mut config = selected_config("git");
 
         let recorded = crate::orchestrator::recorded_tool_in(records.path(), "demo");
@@ -610,9 +621,6 @@ mod tests {
     fn no_record_and_no_selection_names_the_file() {
         let mut config = Config::default();
         let error = super::tool_for(&mut config, None, Some("demo")).expect_err("no selection");
-        assert!(
-            error.to_string().contains("config.local.toml"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("config.local.toml"), "{error}");
     }
 }

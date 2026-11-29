@@ -71,12 +71,7 @@ pub fn git_raw(cwd: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
 }
 
 /// Move a ref only if it still points at `expected`.
-pub fn git_update_ref(
-    cwd: &Path,
-    reference: &str,
-    new: &str,
-    expected: &str,
-) -> Result<(), Error> {
+pub fn git_update_ref(cwd: &Path, reference: &str, new: &str, expected: &str) -> Result<(), Error> {
     let output = run("git", cwd, &["update-ref", reference, new, expected])?;
     if output.status.success() {
         return Ok(());

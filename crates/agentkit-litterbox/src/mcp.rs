@@ -310,10 +310,15 @@ impl SandboxServer {
             let slice = slice_content(&content, args.offset, args.limit);
             return Ok(CallToolResult::success(vec![ContentBlock::text(slice)]));
         }
-        let performed =
-            read_in_sandbox(&*project, &args.sandbox, &args.path, args.offset, args.limit)
-                .await
-                .map_err(ToolError::into_mcp)?;
+        let performed = read_in_sandbox(
+            &*project,
+            &args.sandbox,
+            &args.path,
+            args.offset,
+            args.limit,
+        )
+        .await
+        .map_err(ToolError::into_mcp)?;
         let block = performed.block();
         success_with_recovery(
             ContentBlock::text(performed.value),
@@ -400,10 +405,14 @@ impl SandboxServer {
         Parameters(args): Parameters<GlobArgs>,
     ) -> Result<CallToolResult, McpError> {
         let project = self.project_for(&args.sandbox)?;
-        let performed =
-            glob_in_sandbox(&*project, &args.sandbox, &args.pattern, args.path.as_deref())
-                .await
-                .map_err(ToolError::into_mcp)?;
+        let performed = glob_in_sandbox(
+            &*project,
+            &args.sandbox,
+            &args.pattern,
+            args.path.as_deref(),
+        )
+        .await
+        .map_err(ToolError::into_mcp)?;
         let block = performed.block();
         let content = ContentBlock::json(performed.value)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
@@ -494,8 +503,8 @@ fn build_project() -> Result<Startup, McpError> {
     for notice in &config.notices {
         tracing::warn!("configuration: {notice}");
     }
-    let project = crate::compose::open(config.clone())
-        .map_err(|error| map_contract(error.into()))?;
+    let project =
+        crate::compose::open(config.clone()).map_err(|error| map_contract(error.into()))?;
     Ok(Startup { config, project })
 }
 
@@ -709,7 +718,11 @@ async fn ls_in_sandbox<P: SandboxIo + ?Sized>(
         .await
         .map_err(|error| ToolError::sandbox(Tool::Ls, error))?;
     if performed.value.exit_code != 0 {
-        return Err(ToolError::classify(Tool::Ls, &sandbox_path, &performed.value));
+        return Err(ToolError::classify(
+            Tool::Ls,
+            &sandbox_path,
+            &performed.value,
+        ));
     }
     Ok(performed.map(|result| parse_ls_output(&result.stdout, &sandbox_path, recursive)))
 }
@@ -814,7 +827,11 @@ fn block_from_status(status: crate::orchestrator::outcome::SourceStatus) -> Work
         synced: status.synced,
         branch: status.branch,
         sandbox: status.sandbox.unwrap_or_default(),
-        conflicts: status.conflicts.into_iter().map(|entry| entry.path).collect(),
+        conflicts: status
+            .conflicts
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect(),
         next: status.next,
         resolution: None,
         dropped: None,
@@ -845,7 +862,11 @@ async fn read_in_sandbox<P: SandboxIo + ?Sized>(
         .await
         .map_err(|error| ToolError::sandbox(Tool::Read, error))?;
     if performed.value.exit_code != 0 {
-        return Err(ToolError::classify(Tool::Read, &sandbox_path, &performed.value));
+        return Err(ToolError::classify(
+            Tool::Read,
+            &sandbox_path,
+            &performed.value,
+        ));
     }
     Ok(performed.map(|result| slice_content(&result.stdout, offset, limit)))
 }
@@ -1539,8 +1560,8 @@ mod tests {
             stderr: "err\n".to_string(),
         };
 
-        let failed = super::command_payload(&result, Some("disk full".to_string()))
-            .expect("payload");
+        let failed =
+            super::command_payload(&result, Some("disk full".to_string())).expect("payload");
         assert_eq!(failed["exit_code"], 3);
         assert_eq!(failed["stdout"], "out\n");
         assert_eq!(failed["stderr"], "err\n");

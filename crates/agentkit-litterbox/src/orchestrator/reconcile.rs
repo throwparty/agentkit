@@ -388,16 +388,10 @@ impl<'a> Reconciler<'a> {
                             && state.workspace == source::Workspace::Dirty
                         {
                             let temp = TempDir::new().map_err(|error| {
-                                Error::failed(format!(
-                                    "could not preserve the workspace: {error}"
-                                ))
+                                Error::failed(format!("could not preserve the workspace: {error}"))
                             })?;
                             self.vcs
-                                .materialise_tree(
-                                    &workspace,
-                                    &observed.workspace_tree,
-                                    temp.path(),
-                                )
+                                .materialise_tree(&workspace, &observed.workspace_tree, temp.path())
                                 .map_err(contract_error)?;
                             preserved = Some(temp);
                         }
@@ -798,7 +792,8 @@ fn take_symlinks(root: &Path) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
     Ok(found)
 }
 
-fn merge_state(merge: Option<&StoredMerge>) -> Merge {    match merge {
+fn merge_state(merge: Option<&StoredMerge>) -> Merge {
+    match merge {
         Some(_) => Merge::Pending,
         None => Merge::None,
     }

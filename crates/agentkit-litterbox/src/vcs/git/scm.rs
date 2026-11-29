@@ -788,9 +788,7 @@ impl Vcs for GitVcs {
         let guard = self.lock().map_err(vcs_error)?;
         self.with_repo_containing(
             &guard,
-            |repo| {
-                repo.find_commit(ancestor).is_ok() && repo.find_commit(descendant).is_ok()
-            },
+            |repo| repo.find_commit(ancestor).is_ok() && repo.find_commit(descendant).is_ok(),
             |repo| {
                 repo.graph_descendant_of(descendant, ancestor)
                     .map_err(|source| SandboxError::from(GitError::Commit { source }))
@@ -884,7 +882,8 @@ impl Vcs for GitVcs {
         .map_err(vcs_error)
     }
 
-    fn report(&self, workspace: &Workspace) -> Result<Report, VcsError> {        let branch_name = workspace.branch().to_string();
+    fn report(&self, workspace: &Workspace) -> Result<Report, VcsError> {
+        let branch_name = workspace.branch().to_string();
         let repo = self.repo_path_for(&branch_name)?;
         let synced = self.synced(workspace)?;
         let branch = self.tip(workspace)?;

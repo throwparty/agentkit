@@ -56,12 +56,7 @@ fn identity(repo: &Path) -> (String, String) {
 }
 
 /// Run `git` with an explicit author and committer identity.
-fn git_as(
-    repo: &Path,
-    name: &str,
-    email: &str,
-    args: &[&str],
-) -> Result<Output, VcsError> {
+fn git_as(repo: &Path, name: &str, email: &str, args: &[&str]) -> Result<Output, VcsError> {
     let hooks = tempfile::tempdir().map_err(VcsError::Io)?;
     Command::new("git")
         .arg("-C")

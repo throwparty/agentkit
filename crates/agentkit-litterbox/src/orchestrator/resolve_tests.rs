@@ -103,11 +103,7 @@ async fn begin_snapshots_the_workspace_before_reading_the_sandbox_side() {
         .await
         .expect("begin");
 
-    assert_eq!(
-        test.snapshots().len(),
-        1,
-        "the workspace is recorded first"
-    );
+    assert_eq!(test.snapshots().len(), 1, "the workspace is recorded first");
     let reloaded = current(
         metadata_store::load_sandbox_at(dir.path(), "demo")
             .expect("load")
@@ -248,10 +244,7 @@ async fn finish_refuses_when_the_shared_tip_moved_after_begin() {
     test.clear_conflicts("resolution-revision");
 
     let error = resolver.finish().expect_err("the tip moved");
-    assert!(
-        error.to_string().contains("shared branch moved"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("shared branch moved"), "{error}");
     assert!(
         test.advanced().is_empty(),
         "nothing is written over the newer tip"

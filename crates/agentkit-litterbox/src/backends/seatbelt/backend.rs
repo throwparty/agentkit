@@ -1392,10 +1392,7 @@ mod tests {
         // The entry stays in the listing because metadata on the workspace
         // itself is allowed; only the subtree is denied.
         let listing = backend
-            .exec(
-                &record,
-                &["/bin/ls".to_string(), "-a".to_string()],
-            )
+            .exec(&record, &["/bin/ls".to_string(), "-a".to_string()])
             .await
             .expect("exec");
         assert_eq!(listing.exit_code, 0, "{}", listing.stderr);
@@ -1422,7 +1419,10 @@ mod tests {
             "the read returns EPERM: {:?}",
             read_secret.stderr
         );
-        assert!(!read_secret.stdout.contains("top secret"), "the read leaked");
+        assert!(
+            !read_secret.stdout.contains("top secret"),
+            "the read leaked"
+        );
         println!(
             "read .jj/secret.txt: exit={} stdout={:?} stderr={:?}",
             read_secret.exit_code, read_secret.stdout, read_secret.stderr
@@ -1520,7 +1520,10 @@ mod tests {
             "the descendant returns EPERM: {:?}",
             descendant.stderr
         );
-        assert!(!descendant.stdout.contains("top secret"), "the descendant leaked");
+        assert!(
+            !descendant.stdout.contains("top secret"),
+            "the descendant leaked"
+        );
         println!(
             "descendant read .jj/secret.txt: exit={} stdout={:?} stderr={:?}",
             descendant.exit_code, descendant.stdout, descendant.stderr
