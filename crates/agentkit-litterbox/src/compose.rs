@@ -15,7 +15,7 @@ use crate::vcs::jj::{JjVcs, JjVcsConfig};
 
 /// Build the orchestrator for the project the current directory belongs to.
 pub fn open(config: Config) -> Result<Sandboxes, SandboxError> {
-    open_selected(config, None, None)
+    open_selected(config, None, None, StorePolicy::CreateIfMissing)
 }
 
 /// Build the orchestrator for the tool a named sandbox records.
@@ -25,7 +25,7 @@ pub fn open(config: Config) -> Result<Sandboxes, SandboxError> {
 /// with no record.
 pub fn open_for(config: Config, name: &str) -> Result<Sandboxes, SandboxError> {
     let recorded = crate::orchestrator::recorded_tool(&config, name)?;
-    open_selected(config, recorded, Some(name))
+    open_selected(config, recorded, Some(name), StorePolicy::CreateIfMissing)
 }
 /// Build the orchestrator over an existing project store.
 ///
@@ -34,24 +34,21 @@ pub fn open_for(config: Config, name: &str) -> Result<Sandboxes, SandboxError> {
 /// such as `remote`, so they report a missing store instead of creating one and
 /// do not collide with an unrelated `litterbox` remote.
 pub fn open_existing(config: Config) -> Result<Sandboxes, SandboxError> {
-    open_existing_selected(config, None, None)
+    open_selected(config, None, None, StorePolicy::ExistingOnly)
 }
 
 /// Build the orchestrator over an existing store, for a named sandbox.
 pub fn open_existing_for(config: Config, name: &str) -> Result<Sandboxes, SandboxError> {
     let recorded = crate::orchestrator::recorded_tool(&config, name)?;
-    open_existing_selected(config, recorded, Some(name))
+    open_selected(config, recorded, Some(name), StorePolicy::ExistingOnly)
 }
 
 /// Build the orchestrator for a backend a record names.
 ///
 /// Long-lived servers use this to serve a record whose tool differs from the
 /// one they built at startup.
-pub fn open_recorded(
-    config: Config,
-    recorded: crate::orchestrator::RecordedSource,
-) -> Result<Sandboxes, SandboxError> {
-    open_selected(config, Some(recorded), None)
+pub fn open_recorded(config: Config, recorded: RecordedSource) -> Result<Sandboxes, SandboxError> {
+    open_selected(config, Some(recorded), None, StorePolicy::CreateIfMissing)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,10 +57,17 @@ enum VcsTool {
     Jj,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StorePolicy {
+    CreateIfMissing,
+    ExistingOnly,
+}
+
 fn open_selected(
     config: Config,
     recorded: Option<RecordedSource>,
     name: Option<&str>,
+    store: StorePolicy,
 ) -> Result<Sandboxes, SandboxError> {
     let project_slug = resolve_project_slug(&config)?;
     let tool = tool_for(&config, recorded.as_ref(), name)?;
@@ -71,22 +75,7 @@ fn open_selected(
 
     match tool {
         VcsTool::Jj => open_jj(config, &project_slug),
-        VcsTool::Git => open_git_project(config, &project_slug, mode),
-    }
-}
-
-fn open_existing_selected(
-    config: Config,
-    recorded: Option<RecordedSource>,
-    name: Option<&str>,
-) -> Result<Sandboxes, SandboxError> {
-    let project_slug = resolve_project_slug(&config)?;
-    let tool = tool_for(&config, recorded.as_ref(), name)?;
-    let mode = recorded.as_ref().and_then(git_mode);
-
-    match tool {
-        VcsTool::Jj => open_jj_existing(config, &project_slug),
-        VcsTool::Git => open_git_project_existing(config, &project_slug, mode),
+        VcsTool::Git => open_git_project(config, &project_slug, mode, store),
     }
 }
 
@@ -137,27 +126,6 @@ fn tool_for(
     }
 }
 
-/// Build the orchestrator over the Git backend's existing store.
-fn open_git_project_existing(
-    config: Config,
-    project_slug: &str,
-    mode: Option<ScmMode>,
-) -> Result<Sandboxes, SandboxError> {
-    let git = git_settings(&config)?;
-    let mode = mode.or(git.snapshot_mode).unwrap_or_default();
-    let vcs = match mode {
-        ScmMode::Direct => open_git(&config, project_slug, mode, None)?,
-        ScmMode::Remote => open_git_bare_existing(&config, project_slug)?,
-    };
-
-    Sandboxes::with_vcs(
-        config,
-        Arc::new(vcs),
-        RecordedSource::Git { mode },
-        git.binding,
-    )
-}
-
 /// Open the bare store as it is, without cloning or attaching it to the host.
 fn open_git_bare_existing(config: &Config, project_slug: &str) -> Result<GitVcs, SandboxError> {
     let bare = VcsStore::resolve_path(project_slug);
@@ -187,27 +155,26 @@ fn open_git_bare_at(
     .map(|vcs| vcs.set_store_slug(project_slug.to_string()))
 }
 
-/// Build the orchestrator over the jj backend without creating its clone.
-fn open_jj_existing(config: Config, project_slug: &str) -> Result<Sandboxes, SandboxError> {
-    let section = config
-        .vcs_settings
-        .get("jj")
-        .cloned()
-        .unwrap_or(toml::Value::Table(Default::default()));
-    let jj = JjVcsConfig::from_section(&section).map_err(SandboxError::Config)?;
-    let vcs = JjVcs::open(project_slug, jj.config)?;
-    Sandboxes::with_vcs(config, Arc::new(vcs), RecordedSource::Jj, jj.binding)
-}
-
 /// Build the orchestrator over the Git backend.
 fn open_git_project(
     config: Config,
     project_slug: &str,
     mode: Option<ScmMode>,
+    store: StorePolicy,
 ) -> Result<Sandboxes, SandboxError> {
     let git = git_settings(&config)?;
     let mode = mode.or(git.snapshot_mode).unwrap_or_default();
-    let vcs = open_git(&config, project_slug, mode, git.config.as_deref())?;
+    let vcs = match (mode, store) {
+        (_, StorePolicy::CreateIfMissing) => {
+            open_git(&config, project_slug, mode, git.config.as_deref())?
+        }
+        (ScmMode::Direct, StorePolicy::ExistingOnly) => {
+            open_git(&config, project_slug, mode, None)?
+        }
+        (ScmMode::Remote, StorePolicy::ExistingOnly) => {
+            open_git_bare_existing(&config, project_slug)?
+        }
+    };
 
     Sandboxes::with_vcs(
         config,
