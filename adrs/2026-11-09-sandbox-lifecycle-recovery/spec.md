@@ -79,6 +79,10 @@ The check-repair-write sequence is serialised per project and sandbox name acros
 
 Expiry returns `Error::Locked`, which carries the sandbox name, lock path and waited duration and maps to a retryable `conflict`. Dropping a wait cancels its retry timer and releases any in-process attempt state. A blocking-pool task performs only one non-blocking `flock` attempt, so cancellation cannot leave a task parked in `flock`. Tests inject the policy and deadline.
 
+Create, delete, pause, resume and every per-name bulk pause mutation acquire the same guard immediately after name validation and before any record, ref or backend read. Create-on-missing calls `repair_locked` under that guard without acquiring it again. Delete holds it for current, corrupt and missing records. The sandbox record lock always precedes a VCS or clone lock.
+
+Bulk pause first enumerates and sorts names. For each name it acquires the guard, reloads and revalidates the record, pauses, and drops the guard before moving to the next name. An `Error::Locked` outcome is recorded for that name and does not prevent later names from pausing.
+
 **Slug:** `repair-serialised`
 
 ### FR-006: Repair Failure
@@ -283,7 +287,7 @@ A current record whose payload cannot be parsed is removed by `delete --ignore-i
 
 ### AC-009: Concurrent Repair Spawns Once
 
-Two concurrent operations on the same missing sandbox produce one repair. The second observes the first's result and does not start a second sandbox process or write a second payload. Tests exercise local contention, file contention and recovery, cancellation, retryable error mapping and log context at the lock seam. A contender that exceeds the injected deadline returns `Error::Locked` without retaining either guard.
+Two concurrent operations on the same missing sandbox produce one repair. The second observes the first's result and does not start a second sandbox process or write a second payload. Tests exercise local contention, file contention and recovery, cancellation, retryable error mapping and log context at the lock seam. A contender that exceeds the injected deadline returns `Error::Locked` without retaining either guard. Concurrency and call-order tests prove that create repairs once, delete covers current, corrupt and missing records, pause and resume exclude exec, and sorted bulk pause continues after a locked name.
 
 **Slug:** `concurrent-repair-single-holder`
 
@@ -372,7 +376,7 @@ The record exists and the compute may even be active, but the shared branch is g
 **Slug:** `record-without-branch`
 ### EC-010: Paused Host-Side Operations
 
-`list`, `sandbox-status`, `sandbox-ports`, `pause`, `resume` and `delete` continue to work on a paused sandbox. Upload, download and snapshot do not join and continue. None of them blocks.
+`list`, `sandbox-status`, `sandbox-ports`, `pause`, `resume` and `delete` continue to work on a paused sandbox. Upload, download and snapshot do not join and continue. Mutations use the bounded per-sandbox guard, so none waits indefinitely.
 
 **Slug:** `paused-host-side-operations`
 ### EC-011: Paused Delete

@@ -21,6 +21,63 @@ use crate::sandbox::report::{EgressPosture, Fallback, Readiness, State};
 pub mod vcs;
 pub use vcs::TestVcs;
 
+/// A call sequence shared by test doubles.
+#[derive(Clone, Default)]
+pub struct CallLog {
+    entries: Arc<Mutex<Vec<String>>>,
+}
+
+impl CallLog {
+    /// Append one operation to the sequence.
+    pub fn record(&self, operation: impl Into<String>) {
+        self.entries
+            .lock()
+            .expect("call log")
+            .push(operation.into());
+    }
+
+    /// Return the operations recorded so far.
+    pub fn entries(&self) -> Vec<String> {
+        self.entries.lock().expect("call log").clone()
+    }
+
+    /// Discard operations used to arrange a test.
+    pub fn clear(&self) {
+        self.entries.lock().expect("call log").clear();
+    }
+}
+
+/// A backend operation gate. Tests release it explicitly instead of sleeping.
+#[derive(Clone)]
+pub struct Gate {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl Gate {
+    fn new() -> Self {
+        Self {
+            started: Arc::new(tokio::sync::Notify::new()),
+            release: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+
+    /// Wait until the gated operation starts.
+    pub async fn started(&self) {
+        self.started.notified().await;
+    }
+
+    /// Allow the gated operation to finish.
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+
+    async fn wait(&self) {
+        self.started.notify_one();
+        self.release.notified().await;
+    }
+}
+
 /// The resolved steps a test backend stores in its record payload.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct StoredSteps {
@@ -110,6 +167,9 @@ pub struct TestBackend {
     workspace: String,
     refuse_bound: bool,
     unavailable: bool,
+    calls: CallLog,
+    create_gate: Option<Gate>,
+    exec_gate: Option<Gate>,
 }
 
 impl Default for TestBackend {
@@ -135,44 +195,25 @@ impl TestBackend {
             workspace: "/sandbox".to_string(),
             refuse_bound: false,
             unavailable: false,
+            calls: CallLog::default(),
+            create_gate: None,
+            exec_gate: None,
         }
     }
 
     /// A backend whose create always fails, for rollback tests.
     pub fn failing() -> Self {
         Self {
-            records: Mutex::new(Vec::new()),
-            files: Mutex::new(std::collections::HashMap::new()),
-            paused: Mutex::new(std::collections::HashSet::new()),
-            requests: Mutex::new(Vec::new()),
-            deleted: Mutex::new(std::collections::HashSet::new()),
-            delete_log: Mutex::new(Vec::new()),
-            exec_environments: Mutex::new(std::collections::HashMap::new()),
-            support: Vec::new(),
             fail_create: true,
-            provision_failure: None,
-            workspace: "/sandbox".to_string(),
-            refuse_bound: false,
-            unavailable: false,
+            ..Self::new()
         }
     }
 
     /// A backend whose create fails when it reaches the named step.
     pub fn failing_step(identity: &str) -> Self {
         Self {
-            records: Mutex::new(Vec::new()),
-            files: Mutex::new(std::collections::HashMap::new()),
-            paused: Mutex::new(std::collections::HashSet::new()),
-            requests: Mutex::new(Vec::new()),
-            deleted: Mutex::new(std::collections::HashSet::new()),
-            delete_log: Mutex::new(Vec::new()),
-            exec_environments: Mutex::new(std::collections::HashMap::new()),
-            support: Vec::new(),
-            fail_create: false,
             provision_failure: Some(identity.to_string()),
-            workspace: "/sandbox".to_string(),
-            refuse_bound: false,
-            unavailable: false,
+            ..Self::new()
         }
     }
 
@@ -232,6 +273,31 @@ impl TestBackend {
         }
     }
 
+    /// Share a call sequence with another test double.
+    pub fn with_call_log(mut self, calls: CallLog) -> Self {
+        self.calls = calls;
+        self
+    }
+
+    /// The call sequence shared with another test double.
+    pub fn calls(&self) -> CallLog {
+        self.calls.clone()
+    }
+
+    /// Hold the next create until the test releases it.
+    pub fn gate_create(&mut self) -> Gate {
+        let gate = Gate::new();
+        self.create_gate = Some(gate.clone());
+        gate
+    }
+
+    /// Hold every exec until the test releases it.
+    pub fn gate_exec(&mut self) -> Gate {
+        let gate = Gate::new();
+        self.exec_gate = Some(gate.clone());
+        gate
+    }
+
     /// The create requests this backend has seen, in order.
     pub fn requests(&self) -> Vec<CreateRequest> {
         self.requests.lock().expect("test backend lock").clone()
@@ -282,10 +348,14 @@ impl Backend for TestBackend {
         request: &'a CreateRequest,
     ) -> BoxFuture<'a, Result<SandboxRecord, Error>> {
         Box::pin(async move {
+            self.calls.record(format!("create:{}", request.name));
             self.requests
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
                 .push(request.clone());
+            if let Some(gate) = &self.create_gate {
+                gate.wait().await;
+            }
             if self.unavailable {
                 return Err(Error::Unavailable {
                     backend: "test".to_string(),
@@ -401,11 +471,15 @@ impl Backend for TestBackend {
         command: &'a [String],
     ) -> BoxFuture<'a, Result<Execution, Error>> {
         Box::pin(async move {
+            self.calls.record(format!("exec:{}:start", sandbox.name));
             let environment = self.environment_for(sandbox)?;
             self.exec_environments
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
                 .insert(sandbox.name.clone(), environment);
+            if let Some(gate) = &self.exec_gate {
+                gate.wait().await;
+            }
             let script = command.last().cloned().unwrap_or_default();
             if let Some(path) = script.split_whitespace().find(|part| part.starts_with('/')) {
                 let files = self
@@ -423,6 +497,7 @@ impl Backend for TestBackend {
                     name: path.to_string(),
                 });
             }
+            self.calls.record(format!("exec:{}:end", sandbox.name));
             Ok(Execution {
                 exit_code: 0,
                 stdout: "conformance\n".to_string(),
@@ -576,6 +651,7 @@ impl Backend for TestBackend {
         sandbox: &'a SandboxRecord,
     ) -> BoxFuture<'a, Result<crate::sandbox::contract::Teardown, Error>> {
         Box::pin(async move {
+            self.calls.record(format!("delete:{}", sandbox.name));
             self.records
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
@@ -644,6 +720,7 @@ impl Backend for TestBackend {
 impl Lifecycle for TestBackend {
     fn pause<'a>(&'a self, sandbox: &'a SandboxRecord) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
+            self.calls.record(format!("pause:{}", sandbox.name));
             self.paused
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
@@ -654,6 +731,7 @@ impl Lifecycle for TestBackend {
 
     fn resume<'a>(&'a self, sandbox: &'a SandboxRecord) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
+            self.calls.record(format!("resume:{}", sandbox.name));
             self.paused
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
