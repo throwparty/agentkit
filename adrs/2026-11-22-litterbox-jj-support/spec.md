@@ -49,7 +49,7 @@ A workspace names its VCS with `[vcs] tool` in the untracked `.agentkit/litterbo
 
 ### FR-002: Typed sections
 
-`[vcs.git]` keeps `snapshot-mode` and `binding`; `snapshot-mode` is Git's alone. `[vcs.jj]` is typed in `vcs::jj` with `deny_unknown_fields`, carries only `binding`, and has no `snapshot-mode`; a mode for jj is refused. An unknown key, a non-table value or a value the tool does not accept is refused naming the section and the accepted values, as `vcs.git` already is (`vcs/git/config.rs:13-35`). The selected tool's section supplies its binding.
+`[vcs.git]` keeps `snapshot-mode` and `binding`; `snapshot-mode` is Git's alone. `[vcs.jj]` is typed in `vcs::jj` with `deny_unknown_fields`, carries `binding`, and has no `snapshot-mode`; a mode for jj is refused. Both sections accept the optional `config` string defined by `adrs/2026-11-24-keep-and-restore-sandbox-history` FR-001. An unknown key, a non-table value or a value the tool does not accept is refused naming the section and the accepted values, as `vcs.git` already is (`vcs/git/config.rs:13-35`). The selected tool's section supplies its binding.
 
 **Slug:** `vcs-sections`
 
