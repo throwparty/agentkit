@@ -281,6 +281,28 @@ pub fn conflict_regions(
         .count())
 }
 
+/// Registered jj workspace names. Roots are deliberately not rendered: jj
+/// returns an error placeholder for a registration whose directory is gone.
+pub fn workspaces(runner: &dyn CommandRunner, cwd: &Path) -> Result<Vec<String>, Error> {
+    let output = jj(
+        runner,
+        cwd,
+        &[
+            "--ignore-working-copy",
+            "workspace",
+            "list",
+            "-T",
+            "name ++ \"\\n\"",
+        ],
+    )?;
+    Ok(output
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 fn parse_version(text: &str) -> Option<(u32, u32)> {
     let raw = text.split_whitespace().last()?;
     let mut parts = raw.split('.');
