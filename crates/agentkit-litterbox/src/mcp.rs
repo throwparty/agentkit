@@ -827,11 +827,7 @@ fn block_from_status(status: crate::orchestrator::outcome::SourceStatus) -> Work
         synced: status.synced,
         branch: status.branch,
         sandbox: status.sandbox.unwrap_or_default(),
-        conflicts: status
-            .conflicts
-            .into_iter()
-            .map(|entry| entry.path)
-            .collect(),
+        conflicts: status.conflicts,
         next: status.next,
         resolution: None,
         dropped: None,
@@ -1584,6 +1580,40 @@ mod tests {
         })
         .expect("serialises");
         assert_eq!(failed["snapshot_error"], "disk full");
+    }
+
+    #[test]
+    fn a_status_block_preserves_the_complete_conflict_view() {
+        let conflict = crate::orchestrator::outcome::ConflictView {
+            path: "src/lib.rs".to_string(),
+            hunks: 3,
+            sides: 2,
+            base: false,
+        };
+        let status = crate::orchestrator::outcome::SourceStatus {
+            synced: "synced".to_string(),
+            branch: "branch".to_string(),
+            sandbox: Some("sandbox".to_string()),
+            ours: None,
+            state: "diverged".to_string(),
+            reason: Some("shared branch is conflicted".to_string()),
+            next: Some("resolve".to_string()),
+            resolution: false,
+            conflicts: vec![conflict.clone()],
+        };
+
+        let block = block_from_status(status);
+
+        assert_eq!(block.conflicts, vec![conflict]);
+        assert_eq!(
+            serde_json::to_value(block).expect("serialise")["conflicts"],
+            serde_json::json!([{
+                "path": "src/lib.rs",
+                "hunks": 3,
+                "sides": 2,
+                "base": false
+            }])
+        );
     }
 
     #[test]
