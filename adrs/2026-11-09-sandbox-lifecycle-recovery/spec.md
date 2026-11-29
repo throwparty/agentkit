@@ -75,7 +75,9 @@ Host preparation is re-run so environment values that are not persisted can be r
 
 ### FR-005: Repair Is Serialised
 
-The check-repair-write sequence is serialised per project and sandbox name across processes. The lock is a cross-process advisory lock on a file beneath the project records directory, taken before the status check and released after the record is written. An in-process guard covers the same name. A second caller blocks until the first finishes, then observes the repaired sandbox as active and proceeds without spawning a second sandbox process.
+The check-repair-write sequence is serialised per project and sandbox name across processes. The lock is a cross-process advisory lock on a file beneath the project records directory, taken before the status check and released after the record is written. An in-process guard covers the same name. Both guards use one acquisition deadline. Production waits at most 30 seconds, retries `flock(LOCK_EX | LOCK_NB)` every 25 milliseconds, and logs a contention warning after 1 second. A wait also emits debug and acquisition logs carrying the sandbox name, lock path and waited duration. A second caller that acquires the lock observes the repaired sandbox as active and proceeds without spawning a second sandbox process.
+
+Expiry returns `Error::Locked`, which carries the sandbox name, lock path and waited duration and maps to a retryable `conflict`. Dropping a wait cancels its retry timer and releases any in-process attempt state. A blocking-pool task performs only one non-blocking `flock` attempt, so cancellation cannot leave a task parked in `flock`. Tests inject the policy and deadline.
 
 **Slug:** `repair-serialised`
 
@@ -183,7 +185,7 @@ If the sandbox branch or workspace is absent, repair refuses per FR-006 rather t
 
 ### NFR-001: Neutral Failure Classes
 
-Failure classes remain not-found, conflict, unsupported, denied, unavailable, misconfigured and failed. A temporary condition is not `failed`. A paused refusal is `conflict`. A refused delete names the guard and its flag and is `denied`. `Unknown` is a status, not a failure class. An impossible repair is `unavailable` when the mechanism or durable state is missing, or the structured provisioning class when preparation refuses. Every refusal names a remedy the user can run.
+Failure classes remain not-found, conflict, unsupported, denied, unavailable, misconfigured and failed. A temporary condition is not `failed`. A paused refusal is `conflict`. Lock expiry is a retryable `conflict` whose MCP data marks `retryable: true` and carries the lock path and waited duration. A refused delete names the guard and its flag and is `denied`. `Unknown` is a status, not a failure class. An impossible repair is `unavailable` when the mechanism or durable state is missing, or the structured provisioning class when preparation refuses. Every refusal names a remedy the user can run.
 
 **Slug:** `neutral-failure-classes`
 
@@ -195,7 +197,7 @@ Repair must not require a fully readable payload. The state directory and worksp
 
 ### NFR-003: Atomic Repair
 
-A repair either ends with a live sandbox and a new record, or leaves the record and workspace as they were. Resources created during a failed attempt are removed. A concurrently addressed sandbox is never half-repaired. The lock is released on every path, including panic-free early returns and process exit.
+A repair either ends with a live sandbox and a new record, or leaves the record and workspace as they were. Resources created during a failed attempt are removed. A concurrently addressed sandbox is never half-repaired. The lock is released on every path, including cancelled waits, panic-free early returns and process exit.
 
 **Slug:** `atomic-repair`
 
@@ -281,7 +283,7 @@ A current record whose payload cannot be parsed is removed by `delete --ignore-i
 
 ### AC-009: Concurrent Repair Spawns Once
 
-Two concurrent operations on the same missing sandbox produce one repair. The second observes the first's result and does not start a second sandbox process or write a second payload. The test exercises the lock at the seam, not only the happy path.
+Two concurrent operations on the same missing sandbox produce one repair. The second observes the first's result and does not start a second sandbox process or write a second payload. Tests exercise local contention, file contention and recovery, cancellation, retryable error mapping and log context at the lock seam. A contender that exceeds the injected deadline returns `Error::Locked` without retaining either guard.
 
 **Slug:** `concurrent-repair-single-holder`
 
@@ -350,7 +352,7 @@ The selected backend is not ready. Repair is not attempted. The operation return
 **Slug:** `backend-unavailable`
 ### EC-006: Concurrent Calls
 
-Two operations address the same missing sandbox at once. One takes the lock and repairs; the other waits, then observes active. A third call after both sees active and does not repair.
+Two operations address the same missing sandbox at once. One takes the lock and repairs; the other waits within the shared 30-second production deadline, then observes active. A third call after both sees active and does not repair. If the deadline expires, the waiter returns a retryable lock conflict instead of waiting indefinitely.
 
 **Slug:** `concurrent-calls`
 ### EC-007: Repair Spawn Fails

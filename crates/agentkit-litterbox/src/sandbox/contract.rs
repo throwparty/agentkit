@@ -619,6 +619,19 @@ pub enum Error {
         /// The sandbox that was addressed.
         name: String,
     },
+    /// Another operation held the sandbox lock until the wait deadline.
+    #[error(
+        "sandbox '{name}' lock at {path} timed out after {waited:?}; retry the operation",
+        path = .path.display()
+    )]
+    Locked {
+        /// The sandbox whose operation could not acquire the lock.
+        name: String,
+        /// The advisory lock file that remained contested.
+        path: std::path::PathBuf,
+        /// How long acquisition waited before reaching the deadline.
+        waited: std::time::Duration,
+    },
     /// The sandbox exists but is paused.
     #[error("sandbox '{name}' is paused; run `litterbox resume {name}` first")]
     Paused {
