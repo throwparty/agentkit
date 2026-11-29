@@ -26,21 +26,23 @@ pub struct RecordedSource {
 ///
 /// A missing or unreadable record is not an error here: the orchestrator
 /// reports it with its own remedy once it is built.
-pub fn recorded_tool(config: &Config, name: &str) -> Option<RecordedSource> {
-    let project_slug = resolve_project_slug(config).ok()?;
+pub fn recorded_tool(config: &Config, name: &str) -> Result<Option<RecordedSource>, SandboxError> {
+    let name = crate::domain::slugify_name(name)?;
+    let project_slug = resolve_project_slug(config)?;
     let dir = metadata_store::directory(&project_slug);
-    recorded_tool_in(&dir, name)
+    recorded_tool_in(&dir, &name)
 }
 
 /// The backend a record names, read from an explicit directory.
-pub fn recorded_tool_in(dir: &Path, name: &str) -> Option<RecordedSource> {
-    match metadata_store::load_sandbox_at(dir, name) {
+pub fn recorded_tool_in(dir: &Path, name: &str) -> Result<Option<RecordedSource>, SandboxError> {
+    let name = crate::domain::slugify_name(name)?;
+    Ok(match metadata_store::load_sandbox_at(dir, &name) {
         Ok(Some(metadata_store::LoadedSandbox::Current(stored))) => Some(RecordedSource {
             tool: stored.vcs().to_string(),
             remote: stored.remote,
         }),
         _ => None,
-    }
+    })
 }
 
 /// The slug without the namespace suffix: what pre-change records are keyed on.
@@ -95,8 +97,29 @@ fn directory_slug() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{namespace_suffix, resolve_project_slug};
+    use super::{RecordedSource, namespace_suffix, recorded_tool_in, resolve_project_slug};
     use crate::config::{Config, ProjectConfig};
+    use crate::domain::SandboxError;
+    use crate::metadata_store::{StoredSandbox, store_sandbox_at};
+    use crate::sandbox::contract::SandboxRecord;
+    use tempfile::TempDir;
+
+    fn stored(name: &str) -> StoredSandbox {
+        StoredSandbox {
+            sandbox: SandboxRecord {
+                name: name.to_string(),
+                backend: "docker".to_string(),
+                project_slug: "project".to_string(),
+                data: toml::Value::Table(Default::default()),
+            },
+            branch_name: format!("litterbox/{name}"),
+            remote: true,
+            binding: None,
+            vcs: Some("jj".to_string()),
+            merge: None,
+            resolution: None,
+        }
+    }
 
     #[test]
     fn the_namespace_suffix_stays_eight_lowercase_hex_digits() {
@@ -142,5 +165,102 @@ mod tests {
         };
         let error = resolve_project_slug(&config).expect_err("path slug refused");
         assert!(error.to_string().contains("project.slug"), "{error}");
+    }
+
+    #[test]
+    fn a_canonical_name_loads_its_record() {
+        let records = TempDir::new().expect("records");
+        store_sandbox_at(records.path(), "demo", &stored("demo")).expect("store");
+
+        assert_eq!(
+            recorded_tool_in(records.path(), "demo").expect("lookup"),
+            Some(RecordedSource {
+                tool: "jj".to_string(),
+                remote: true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_name_is_canonicalised_before_the_record_lookup() {
+        let records = TempDir::new().expect("records");
+        store_sandbox_at(records.path(), "demo-sandbox", &stored("demo-sandbox")).expect("store");
+
+        assert!(
+            recorded_tool_in(records.path(), "Demo Sandbox")
+                .expect("lookup")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn traversal_cannot_select_a_matching_record_outside_the_directory() {
+        let root = TempDir::new().expect("root");
+        let records = root.path().join("records");
+        store_sandbox_at(root.path(), "outside", &stored("outside")).expect("store outside");
+
+        assert_eq!(
+            recorded_tool_in(&records, "../outside").expect("safe lookup"),
+            None,
+            "the outside TOML must never be selected"
+        );
+    }
+
+    #[test]
+    fn an_absolute_path_cannot_select_a_matching_record_outside_the_directory() {
+        let root = TempDir::new().expect("root");
+        let records = root.path().join("records");
+        store_sandbox_at(root.path(), "outside", &stored("outside")).expect("store outside");
+        let absolute = root.path().join("outside");
+
+        assert_eq!(
+            recorded_tool_in(&records, absolute.to_str().expect("UTF-8 path"))
+                .expect("safe lookup"),
+            None,
+            "the outside TOML must never be selected"
+        );
+    }
+
+    #[test]
+    fn separators_cannot_select_a_record_in_another_directory() {
+        let root = TempDir::new().expect("root");
+        let records = root.path().join("records");
+        let nested = root.path().join("nested");
+        store_sandbox_at(&nested, "outside", &stored("outside")).expect("store outside");
+
+        for name in ["nested/outside", "nested\\outside"] {
+            assert_eq!(
+                recorded_tool_in(&records, name).expect("safe lookup"),
+                None,
+                "{name:?} must not escape the record directory"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_canonical_name_is_refused_before_the_record_lookup() {
+        let records = TempDir::new().expect("records");
+
+        for name in ["", "----", "..."] {
+            assert!(matches!(
+                recorded_tool_in(records.path(), name),
+                Err(SandboxError::InvalidName { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn missing_and_corrupt_records_still_select_no_source() {
+        let records = TempDir::new().expect("records");
+        assert_eq!(
+            recorded_tool_in(records.path(), "missing").expect("missing lookup"),
+            None
+        );
+
+        std::fs::write(records.path().join("corrupt.toml"), "not TOML").expect("corrupt record");
+        assert_eq!(
+            recorded_tool_in(records.path(), "corrupt").expect("corrupt lookup"),
+            None
+        );
     }
 }
