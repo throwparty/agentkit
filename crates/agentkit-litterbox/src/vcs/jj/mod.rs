@@ -33,8 +33,6 @@ struct Guard<'a> {
 /// A jj-backed VCS.
 pub struct JjVcs {
     root: PathBuf,
-    #[allow(dead_code)]
-    slug: String,
     host: PathBuf,
     lock: Mutex<()>,
     config: Option<String>,
@@ -47,7 +45,6 @@ impl JjVcs {
         ops::probe(&host).map_err(|error| SandboxError::Config(error.to_string()))?;
         let vcs = Self {
             root: clone::root(project_slug),
-            slug: project_slug.to_string(),
             host,
             lock: Mutex::new(()),
             config,
@@ -1187,7 +1184,6 @@ impl JjVcs {
         ops::probe(&host).map_err(|error| SandboxError::Config(error.to_string()))?;
         Ok(Self {
             root,
-            slug: "test".to_string(),
             host,
             lock: Mutex::new(()),
             config: None,

@@ -18,13 +18,11 @@ pub fn workspace(root: &Path, sandbox: &str) -> PathBuf {
 }
 
 /// One sandbox's staging workspace.
-#[allow(dead_code)] // wired into staging in T-009
 pub fn reconcile(root: &Path, sandbox: &str) -> PathBuf {
     root.join("reconcile").join(sandbox)
 }
 
 /// Create the clone from `host` when it is absent, and return its root.
-#[allow(dead_code)] // wired into prepare in T-008
 pub fn ensure(root: &Path, host: &Path) -> Result<(), Error> {
     if root.join(".jj").is_dir() {
         return Ok(());
@@ -51,7 +49,6 @@ pub fn ensure(root: &Path, host: &Path) -> Result<(), Error> {
 }
 
 /// A held clone lock.
-#[allow(dead_code)] // wired into the operations in T-008
 pub struct Lock(std::fs::File);
 
 impl Drop for Lock {
@@ -62,7 +59,6 @@ impl Drop for Lock {
 
 /// Take the clone-level lock, so snapshot, bookmark moves and staging do not
 /// interleave across the shared repository.
-#[allow(dead_code)] // wired into the operations in T-008
 pub fn lock(root: &Path) -> Result<Lock, Error> {
     // The lock lives beside the clone, not inside it: creating an entry in the
     // destination would make `jj git clone` refuse a fresh clone.
