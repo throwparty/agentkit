@@ -720,6 +720,73 @@ async fn finish_reports_a_path_the_resolution_dropped() {
 }
 
 #[tokio::test]
+async fn legacy_records_without_cas_facts_refuse_finish_and_abandon_before_writes() {
+    for (conflict, theirs) in [("", "theirs"), ("conflict", ""), ("", "")] {
+        let dir = TempDir::new().expect("tempdir");
+        let selected = selected();
+        let test = Arc::new(
+            TestVcs::new()
+                .with_tip("live-shared-tip")
+                .with_sandbox_tip("saved-sandbox-tip"),
+        );
+        let vcs: Arc<dyn Vcs> = test.clone();
+        let mut stored = stored();
+        stored.resolution = Some(StoredResolution {
+            phase: ResolutionPhase::Resolving,
+            resolved: None,
+            synced: "synced".to_string(),
+            ours: "ours".to_string(),
+            conflict: conflict.to_string(),
+            theirs: theirs.to_string(),
+        });
+        metadata_store::store_sandbox_at(dir.path(), "demo", &stored).expect("store");
+        let path = dir.path().join("demo.toml");
+        let before = std::fs::read_to_string(&path).expect("record");
+
+        let finish = Resolver::new(&vcs, &stored, &selected, dir.path())
+            .finish()
+            .expect_err("finish refuses incomplete CAS facts");
+        let message = finish.to_string();
+        if conflict.is_empty() {
+            assert!(message.contains("conflict"), "{message}");
+        }
+        if theirs.is_empty() {
+            assert!(message.contains("theirs"), "{message}");
+        }
+        assert!(message.contains("--discard-resolution"), "{message}");
+        assert!(message.contains("--discard-work"), "{message}");
+        assert!(message.contains("sandbox-reconcile begin"), "{message}");
+        assert!(
+            !message.contains("`sandbox-reconcile abandon`"),
+            "{message}"
+        );
+        assert!(test.advanced().is_empty());
+        assert!(test.sandbox_set().is_empty());
+        assert!(test.synced_set().is_empty());
+        assert_eq!(std::fs::read_to_string(&path).expect("record"), before);
+
+        test.calls().clear();
+        let abandon = Resolver::new(&vcs, &stored, &selected, dir.path())
+            .abandon()
+            .await
+            .expect_err("abandon also refuses incomplete CAS facts");
+        assert!(
+            abandon.to_string().contains("litterbox restore"),
+            "{abandon}"
+        );
+        assert!(
+            !test
+                .calls()
+                .entries()
+                .iter()
+                .any(|call| call.starts_with("resolve-abandon:")),
+            "abandon does not reset the working copy"
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("record"), before);
+    }
+}
+
+#[tokio::test]
 async fn abandon_clears_the_record() {
     let dir = TempDir::new().expect("tempdir");
     let selected = selected();

@@ -56,8 +56,9 @@ pub struct StoredResolution {
     /// The conflict revision written into the sandbox when resolution began.
     ///
     /// It is the merge whose sides `read_side` reports, and the tree the
-    /// sandbox held before any resolution edit was published. Old records
-    /// predate it, so an empty value falls back to the live sandbox tip.
+    /// sandbox held before any resolution edit was published. An old record
+    /// without this fact is refused by resolution operations rather than
+    /// repaired during loading or replaced with a live tip.
     #[serde(default)]
     pub conflict: String,
     /// The shared branch tip the resolution was built against.
@@ -309,7 +310,8 @@ mod record_tests {
     use tempfile::TempDir;
 
     use super::{
-        LoadedSandbox, StoredMerge, StoredSandbox, load_sandbox_in, remove_in, store_value_in,
+        LoadedSandbox, ResolutionPhase, StoredMerge, StoredResolution, StoredSandbox,
+        load_sandbox_in, remove_in, store_value_in,
     };
     use crate::sandbox::contract::{SandboxRecord, WorkspaceBinding};
 
@@ -370,6 +372,48 @@ mod record_tests {
             std::fs::read_to_string(&path).expect("read"),
             before,
             "loading does not rewrite the record"
+        );
+    }
+
+    #[test]
+    fn a_legacy_resolution_loads_without_migration() {
+        let dir = TempDir::new().expect("tempdir");
+        let mut stored = stored();
+        stored.resolution = Some(StoredResolution {
+            phase: ResolutionPhase::Resolving,
+            resolved: None,
+            synced: "synced".to_string(),
+            ours: "ours".to_string(),
+            conflict: "conflict".to_string(),
+            theirs: "theirs".to_string(),
+        });
+        let mut value = toml::Value::try_from(&stored).expect("serialise");
+        let resolution = value
+            .get_mut("resolution")
+            .and_then(toml::Value::as_table_mut)
+            .expect("resolution table");
+        for field in ["phase", "resolved", "conflict", "theirs"] {
+            resolution.remove(field);
+        }
+        let path = dir.path().join("demo.toml");
+        std::fs::write(&path, toml::to_string(&value).expect("TOML")).expect("write");
+        let before = std::fs::read_to_string(&path).expect("read");
+
+        let loaded = load_sandbox_in(dir.path(), "demo")
+            .expect("load")
+            .expect("present");
+        let LoadedSandbox::Current(current) = loaded else {
+            panic!("expected a current record");
+        };
+        let open = current.resolution.expect("legacy resolution");
+        assert_eq!(open.phase, ResolutionPhase::Resolving);
+        assert_eq!(open.resolved, None);
+        assert!(open.conflict.is_empty());
+        assert!(open.theirs.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            before,
+            "loading does not invent or persist a migration"
         );
     }
 

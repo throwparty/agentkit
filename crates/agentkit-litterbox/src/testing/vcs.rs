@@ -72,6 +72,7 @@ struct State {
     synced: String,
     observed_tree: String,
     trees: std::collections::BTreeMap<String, String>,
+    empty_blobs: std::collections::BTreeSet<(String, String)>,
     ancestor: bool,
     observed: usize,
     ensured: usize,
@@ -278,6 +279,14 @@ impl TestVcs {
         self.state_mut()
             .trees
             .insert(revision.to_string(), tree.to_string());
+        self
+    }
+
+    /// Report an empty file at `path` in `tree` without treating it as absent.
+    pub fn with_empty_blob(mut self, tree: &str, path: &str) -> Self {
+        self.state_mut()
+            .empty_blobs
+            .insert((tree.to_string(), path.to_string()));
         self
     }
 
@@ -663,6 +672,7 @@ impl Vcs for TestVcs {
     }
 
     fn resolve_abandon(&self, _workspace: &Workspace, ours: &Revision) -> Result<Revision, Error> {
+        self.calls.record(format!("resolve-abandon:{ours}"));
         let mut state = self.state();
         self.take_fault(&mut state, Operation::ResolveAbandon, FaultPoint::Before)?;
         state.sandbox_tip = ours.as_str().to_string();
@@ -681,10 +691,11 @@ impl Vcs for TestVcs {
 
     fn conflict_sides(
         &self,
-        _revision: &Revision,
+        revision: &Revision,
         _path: &Path,
         _base: Option<&Revision>,
     ) -> Result<ConflictSides, Error> {
+        self.calls.record(format!("conflict-sides:{revision}"));
         let mut state = self.state();
         self.take_fault(&mut state, Operation::ConflictSides, FaultPoint::Before)?;
         let sides = state.sides.clone().unwrap_or(ConflictSides {
@@ -699,7 +710,14 @@ impl Vcs for TestVcs {
     fn blob(&self, tree: &TreeId, path: &Path) -> Result<Option<Vec<u8>>, Error> {
         let mut state = self.state();
         self.take_fault(&mut state, Operation::Blob, FaultPoint::Before)?;
-        let bytes = format!("{} from {}", path.display(), tree.as_str()).into_bytes();
+        let bytes = if state
+            .empty_blobs
+            .contains(&(tree.as_str().to_string(), path.display().to_string()))
+        {
+            Vec::new()
+        } else {
+            format!("{} from {}", path.display(), tree.as_str()).into_bytes()
+        };
         self.take_fault(&mut state, Operation::Blob, FaultPoint::After)?;
         Ok(Some(bytes))
     }
@@ -774,6 +792,7 @@ impl Vcs for TestVcs {
     }
 
     fn working_copy_tip(&self, workspace: &Workspace) -> Result<Revision, Error> {
+        self.calls.record("working-copy-tip");
         let mut state = self.state();
         self.take_fault(&mut state, Operation::WorkingCopyTip, FaultPoint::Before)?;
         let revision = state

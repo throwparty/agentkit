@@ -98,7 +98,7 @@ Beginning resolution materialises the conflicted revision into `/src` in place o
 
 ### FR-004: The three sides
 
-`read` accepts an optional side for a path under resolution: `base`, `ours` or `theirs`. The backend answers from that revision. A side the revision does not carry fails with an error naming the absent side. This gives the agent the three versions a three-way merge needs without a second tree.
+`read` accepts an optional side for a path under resolution: `base`, `ours` or `theirs`. The backend answers from the recorded conflict revision. A side the revision does not carry fails with an error naming the absent side, while an empty file returns empty content. This gives the agent the three versions a three-way merge needs without a second tree. When an open legacy record lacks `conflict` or `theirs`, the read refuses instead of substituting the live working-copy tip; FR-015 names the recovery.
 
 **Slug:** `conflict-sides`
 
@@ -110,7 +110,7 @@ Every MCP tool that mutates a sandbox appends the workspace block. While a resol
 
 ### FR-006: Finishing
 
-`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. When the working copy is clean, Litterbox persists phase `finishing` and that exact resolved revision before any ref write. For a divergence, on either backend, it advances the shared branch to the recorded revision with a compare-and-swap against the tip the plan read, ensures the sandbox tip names that revision, sets `synced` to it, and clears the resolution record. The revision descends from both tips, so no second commit is minted. The agent writes no ref. A retry reads the `finishing` record and uses its resolved revision even if the mutable working copy has moved. It skips advance only when the shared tip already equals the resolved revision, and always performs the remaining idempotent steps. A post-write failure names retrying `finish`; a genuine compare-and-swap race names `abandon` followed by a fresh `begin`. `finish` refuses a `publishing` record and directs the caller to retry `begin` or use a recovery exit.
+`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. After validating that the record contains both `conflict` and `theirs`, and after finding the working copy clean, Litterbox persists phase `finishing` and that exact resolved revision before any ref write. For a divergence, on either backend, it advances the shared branch to the recorded revision with a compare-and-swap against the tip the plan read, ensures the sandbox tip names that revision, sets `synced` to it, and clears the resolution record. The revision descends from both tips, so no second commit is minted. The agent writes no ref. A retry reads the `finishing` record and uses its resolved revision even if the mutable working copy has moved. It skips advance only when the shared tip already equals the resolved revision, and always performs the remaining idempotent steps. A post-write failure names retrying `finish`; a genuine compare-and-swap race names `abandon` followed by a fresh `begin`. `finish` refuses a `publishing` record and directs the caller to retry `begin` or use a recovery exit.
 
 **Slug:** `finish-resolution`
 
@@ -122,7 +122,7 @@ Before the write, `finish` reports how the resolved tree differs from each side:
 
 ### FR-008: Abandoning
 
-`sandbox-reconcile` with `abandon` rebuilds the merge from its recorded parents and materialises it again, or restores the sandbox branch tree when no merge was needed. It runs no repository-wide operation and no operation log restore.
+`sandbox-reconcile` with `abandon` rebuilds the merge from its recorded parents and materialises it again, or restores the sandbox branch tree when no merge was needed. It runs no repository-wide operation and no operation log restore. It refuses a legacy record that lacks `conflict` or `theirs` before resetting the working copy or writing a ref. Its remedy is explicit restore with both discard flags followed by a fresh `begin`, not an abandon-and-rebegin loop.
 
 **Slug:** `abandon-resolution`
 
@@ -162,6 +162,12 @@ An open resolution is recorded on the sandbox with its phase, the `synced` revis
 
 **Slug:** `open-resolution`
 
+### FR-015: Legacy records without compare-and-swap facts
+
+Loading a record that predates `conflict` or `theirs` leaves the file unchanged and does not invent a migration. An absent phase still reads as `resolving`. `finish`, `abandon`, and conflict-side reads refuse such a record before any write rather than using a live shared tip or saved sandbox tip. The error names the missing fields and directs the caller to run `litterbox restore <name> <step> --discard-resolution --discard-work`, then begin again. Explicit restore does not require those facts: it replaces the refs, clears the legacy resolution, and permits a fresh begin that records complete CAS facts. Empty side fields and genuinely empty side content are distinct; the former is an incomplete record and the latter is valid content.
+
+**Slug:** `legacy-resolution-cas-facts`
+
 ## Non-functional Requirements
 
 ### NFR-001: No new dependency
@@ -184,7 +190,7 @@ The conflict report is bounded by the number of conflicted paths. It never carri
 
 ### NFR-004: No lost writes
 
-The final branch move is a compare-and-swap against the recorded shared tip. A `finishing` record makes advance, sandbox-tip and synced updates, and record clearing resumable without advancing the branch twice. A failure after any write says to retry `finish`. A genuine compare-and-swap race leaves the record intact and names `abandon` before a fresh `begin`; it never recommends a second `begin` while the old resolution is still open.
+The final branch move is a compare-and-swap against the recorded shared tip. A `finishing` record makes advance, sandbox-tip and synced updates, and record clearing resumable without advancing the branch twice. A failure after any write says to retry `finish`. A genuine compare-and-swap race leaves the record intact and names `abandon` before a fresh `begin`; it never recommends a second `begin` while the old resolution is still open. No finish path substitutes a live shared tip for a missing recorded `theirs`, because doing so would make the compare-and-swap succeed against a revision the resolution never saw.
 
 **Slug:** `no-lost-writes`
 
@@ -250,6 +256,12 @@ Inject a failure before and after advance, sandbox-tip update, synced update, an
 
 **Slug:** `finish-resumable`
 
+### AC-010: A legacy resolution has a safe escape
+
+Load a record whose `conflict` and `theirs` fields are absent. Loading does not rewrite it. `finish`, `abandon`, and each conflict-side read refuse before any ref or record write and name explicit restore with both discard flags. An empty side file still reads as empty content when the record is complete. Restore with `--discard-resolution --discard-work` clears the legacy record, and a fresh `begin` then writes a complete record. No refusal recommends abandoning the same record that abandon just refused.
+
+**Slug:** `legacy-resolution-restore-escape`
+
 ## Edge Cases
 
 ### EC-001: Beginning with no conflict
@@ -297,4 +309,10 @@ An add on both sides has no base. `read` reports the base as absent for that pat
 A second `begin` for a sandbox with a `resolving` resolution fails and names the revision of the open one. It does not overwrite the working copy. A `publishing` record instead makes `begin` retry only the recorded publication and phase update.
 
 **Slug:** `second-begin`
+
+### EC-010: A legacy record lacks durable sides
+
+A record with no `conflict` or `theirs` remains readable and unchanged on disk, but finish, abandon, and side reads refuse its unsafe fallbacks. Explicit restore with both discard flags is the escape. It clears the old resolution without consulting the missing fields, after which a fresh begin records the current conflict and shared tips.
+
+**Slug:** `legacy-missing-sides`
 
