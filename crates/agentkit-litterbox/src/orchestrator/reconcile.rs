@@ -1090,4 +1090,42 @@ mod tests {
             1
         );
     }
+
+    #[tokio::test]
+    async fn replacement_surfaces_an_apply_failure() {
+        let records = tempfile::TempDir::new().expect("records");
+        let backend = Arc::new(crate::testing::TestBackend::new());
+        backend.fail_next_exec("read-only filesystem");
+        let selected = crate::sandbox::selected::Selected::new("test", backend.clone());
+        let vcs: Arc<dyn Vcs> =
+            Arc::new(crate::testing::TestVcs::new().with_deleted("old", "tree", "obsolete.txt"));
+        let stored = record();
+        let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+
+        let error = reconciler
+            .replace_workspace_from_tree(&Revision::new("target"), &TreeId::new("old"))
+            .await
+            .expect_err("the apply command fails");
+
+        assert!(
+            error.to_string().contains("read-only filesystem"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("may be partial"), "{error}");
+        let entries = backend.calls().entries();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.starts_with("upload:"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.starts_with("exec:") && entry.ends_with(":start"))
+                .count(),
+            1
+        );
+    }
 }
