@@ -2614,6 +2614,70 @@ mod seam_tests {
     }
 
     #[tokio::test]
+    async fn restore_retries_after_a_partial_workspace_failure() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("branch")
+                .with_observed_tree("workspace")
+                .with_history(vec![
+                    HistoryStep {
+                        revision: Revision::new("branch"),
+                        time: 2,
+                        description: "current".to_string(),
+                        synced: false,
+                    },
+                    HistoryStep {
+                        revision: Revision::new("target"),
+                        time: 1,
+                        description: "older".to_string(),
+                        synced: false,
+                    },
+                ]),
+        );
+        let sandboxes = Sandboxes::for_test(
+            Config::default(),
+            vcs.clone(),
+            false,
+            "project".to_string(),
+            records.path().to_path_buf(),
+            selected(backend.clone()),
+        );
+        sandboxes.create("demo").await.expect("create");
+        backend.fail_next_upload(FaultPoint::Before);
+
+        let error = sandboxes
+            .restore(
+                "demo",
+                "2",
+                RestoreFlags {
+                    discard_work: true,
+                    discard_resolution: false,
+                },
+            )
+            .await
+            .expect_err("workspace upload failure");
+        assert!(error.to_string().contains("may be partial"), "{error}");
+        let pending = current_record(records.path(), "demo");
+        assert_eq!(
+            pending.restore.as_ref().map(|pending| pending.phase),
+            Some(metadata_store::RestorePhase::Workspace)
+        );
+        assert!(vcs.restored().is_empty());
+
+        let restored = sandboxes
+            .restore("demo", "2", RestoreFlags::default())
+            .await
+            .expect("retry completes the target");
+        assert_eq!(restored.target, "target");
+        assert_eq!(restored.workspace, WorkspaceOutcome::Replaced);
+        assert!(current_record(records.path(), "demo").restore.is_none());
+    }
+
+    #[tokio::test]
     async fn a_conflicted_shared_tip_refuses_before_the_workspace_is_touched() {
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
