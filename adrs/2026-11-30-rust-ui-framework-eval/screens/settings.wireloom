@@ -1,0 +1,44 @@
+window "Messaging - settings open, dark":
+  header:
+    row:
+      text "Messaging" bold
+      spacer
+      button "Settings" id="settings"
+  row:
+    col 260:
+      section "Conversations":
+        list:
+          slot "Ada Lovelace" active id="conv-ada":
+            text "Agreed. Shall we put the diagram in the appendix?" muted size=small
+          slot "Grace Hopper":
+            text "Then the compiler should refuse it outright." muted size=small
+          slot "Alan Turing":
+            text "I will write up the halting argument tonight." muted size=small
+          slot "Katherine Johnson":
+            text "Trajectory checked twice. It holds." muted size=small
+    col fill:
+      section "Ada Lovelace":
+        col:
+          row:
+            text "Ada Lovelace" bold
+            spacer
+            text "dark, bubbles on" muted size=small
+          divider
+          row:
+            spacer
+            panel:
+              col:
+                text "Agreed. Shall we put the diagram in the appendix?" size=small
+                text "09:21" muted size=small
+      row:
+        input placeholder="Message Ada Lovelace" disabled id="composer"
+        button "Send" primary disabled
+  sheet position=center title="Settings":
+    col:
+      toggle "Message bubbles" on id="bubbles"
+      toggle "Dark mode" on id="dark"
+      row justify=end:
+        button "Close" primary id="close"
+
+annotation "Bubbles on. Messages align by author\nand draw as filled rounded blocks with\na time. Off: flat full-width rows with\nan author line, same text, no fill." target="bubbles" position=right
+annotation "Theme mode. Explicit light or dark,\nlight by default, applied to the whole\nwindow at once - sidebar, header,\ntranscript, composer and this sheet." target="dark" position=right
