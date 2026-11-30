@@ -1447,6 +1447,12 @@ mod tests {
         (vcs, Revision::new(merge), Revision::new(base), host, data)
     }
 
+    fn root_commit(root: &Path, parent: &str, message: &str) -> String {
+        jj(root, &["new", parent, "-m", message]);
+        std::fs::write(root.join(format!("{message}.txt")), message).expect("write commit");
+        super::ops::commit_id(&runner(), root, "@").expect("commit id")
+    }
+
     struct FailingRunner {
         inner: SystemRunner,
         program: String,
@@ -1479,6 +1485,53 @@ mod tests {
                     stderr: self.message.as_bytes().to_vec(),
                     ..crate::process::CommandOutput::default()
                 });
+            }
+            crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
+        }
+    }
+
+    struct RaceRunner {
+        inner: SystemRunner,
+        reference: String,
+        external: String,
+        fired: std::sync::atomic::AtomicBool,
+    }
+
+    impl RaceRunner {
+        fn new(reference: String, external: String) -> Self {
+            Self {
+                inner: runner(),
+                reference,
+                external,
+                fired: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl crate::process::CommandRunner for RaceRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            env: Option<&std::collections::BTreeMap<String, String>>,
+            cwd: Option<&Path>,
+        ) -> Result<crate::process::CommandOutput, String> {
+            if program == "git"
+                && args.len() >= 2
+                && args[0] == "update-ref"
+                && args[1] == self.reference
+                && !self.fired.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                let status = std::process::Command::new("git")
+                    .current_dir(
+                        cwd.ok_or_else(|| "the race needs a working directory".to_string())?,
+                    )
+                    .args(["update-ref", &self.reference, &self.external])
+                    .status()
+                    .map_err(|error| error.to_string())?;
+                if !status.success() {
+                    return Err("could not inject the external ref update".to_string());
+                }
             }
             crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
         }
@@ -1642,6 +1695,100 @@ mod tests {
             std::fs::read_to_string(pending).expect("pending"),
             "pending"
         );
+    }
+
+    #[test]
+    fn advance_returns_raced_when_the_shared_ref_moves() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let expected = vcs.tip(&workspace).expect("expected");
+        let candidate = root_commit(&root, expected.as_str(), "candidate");
+        let external = root_commit(&root, expected.as_str(), "external");
+        let sandbox = vcs.sandbox_tip(&workspace).expect("sandbox");
+        let synced = vcs.synced(&workspace).expect("synced");
+        let reference = format!("refs/heads/{}", workspace.branch().as_str());
+        let vcs = vcs.with_runner(std::sync::Arc::new(RaceRunner::new(
+            reference,
+            external.clone(),
+        )));
+
+        let error = vcs
+            .advance(&workspace, &Revision::new(candidate), &expected)
+            .expect_err("stale expected ref");
+        assert!(matches!(error, crate::vcs::Error::Raced));
+        assert_eq!(
+            vcs.tip(&workspace).expect("shared"),
+            Revision::new(external)
+        );
+        assert_eq!(vcs.sandbox_tip(&workspace).expect("sandbox"), sandbox);
+        assert_eq!(vcs.synced(&workspace).expect("synced"), synced);
+    }
+
+    #[test]
+    fn finish_returns_raced_and_keeps_staging_when_the_shared_ref_moves() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let staged = vcs.stage(&workspace).expect("stage");
+        let expected = vcs.tip(&workspace).expect("expected");
+        let external = root_commit(&root, expected.as_str(), "external");
+        let sandbox = vcs.sandbox_tip(&workspace).expect("sandbox");
+        let synced = vcs.synced(&workspace).expect("synced");
+        let reference = format!("refs/heads/{}", workspace.branch().as_str());
+        let vcs = vcs.with_runner(std::sync::Arc::new(RaceRunner::new(
+            reference,
+            external.clone(),
+        )));
+
+        let error = vcs.finish(&workspace).expect_err("stale expected ref");
+        assert!(matches!(error, crate::vcs::Error::Raced));
+        assert_eq!(
+            vcs.tip(&workspace).expect("shared"),
+            Revision::new(external)
+        );
+        assert_eq!(vcs.sandbox_tip(&workspace).expect("sandbox"), sandbox);
+        assert_eq!(vcs.synced(&workspace).expect("synced"), synced);
+        assert!(staged.path.is_dir(), "staging remains for inspection");
+        assert!(
+            super::ops::workspaces(&runner(), &vcs.root)
+                .expect("workspaces")
+                .contains(&super::staging_name("demo"))
+        );
+    }
+
+    #[test]
+    fn restore_returns_raced_without_moving_bookkeeping_refs() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let expected = vcs.tip(&workspace).expect("expected");
+        let target = root_commit(&root, expected.as_str(), "target");
+        let external = root_commit(&root, expected.as_str(), "external");
+        let sandbox = vcs.sandbox_tip(&workspace).expect("sandbox");
+        let synced = vcs.synced(&workspace).expect("synced");
+        let reference = format!("refs/heads/{}", workspace.branch().as_str());
+        let vcs = vcs.with_runner(std::sync::Arc::new(RaceRunner::new(
+            reference,
+            external.clone(),
+        )));
+
+        let error = vcs
+            .restore(&workspace, &Revision::new(target))
+            .expect_err("stale expected ref");
+        assert!(matches!(error, crate::vcs::Error::Raced));
+        assert_eq!(
+            vcs.tip(&workspace).expect("shared"),
+            Revision::new(external)
+        );
+        assert_eq!(vcs.sandbox_tip(&workspace).expect("sandbox"), sandbox);
+        assert_eq!(vcs.synced(&workspace).expect("synced"), synced);
     }
 
     #[test]
