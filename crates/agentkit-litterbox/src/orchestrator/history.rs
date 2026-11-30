@@ -27,6 +27,25 @@ pub enum WorkspaceOutcome {
     Deferred,
 }
 
+impl WorkspaceOutcome {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Replaced => "replaced",
+            Self::UpdatedByVcs => "updated-by-vcs",
+            Self::Deferred => "deferred",
+        }
+    }
+
+    pub(crate) fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "replaced" => Some(Self::Replaced),
+            "updated-by-vcs" => Some(Self::UpdatedByVcs),
+            "deferred" => Some(Self::Deferred),
+            _ => None,
+        }
+    }
+}
+
 /// The result of a restore.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryRestore {

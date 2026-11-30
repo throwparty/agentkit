@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::metadata_store::{self, StoredSandbox};
+use crate::metadata_store::{self, RestorePhase, StoredRestore, StoredSandbox};
 use crate::orchestrator::history::{RestoreFlags, WorkspaceOutcome};
 use crate::orchestrator::reconcile::Reconciler;
 use crate::orchestrator::service::contract_error;
@@ -22,6 +22,7 @@ pub(super) struct Preflight {
     binding: WorkspaceBinding,
     live: bool,
     workspace_tree: Option<TreeId>,
+    flags: RestoreFlags,
 }
 
 /// The steps that restore one sandbox's source and workspace.
@@ -70,6 +71,32 @@ impl<'a> Restorer<'a> {
             });
         }
         Ok(ResolvedRestore { revision })
+    }
+
+    /// Resolve a new request, or resume the stable target recorded by an
+    /// interrupted restore without resolving a numeric step again.
+    pub(super) fn resolve_target(&self, step: &str) -> Result<ResolvedRestore, Error> {
+        if let Some(pending) = &self.stored.restore {
+            if pending.requested != step {
+                return Err(pending_restore_error(&self.stored.sandbox.name, pending));
+            }
+            return Ok(ResolvedRestore {
+                revision: Revision::new(pending.target.clone()),
+            });
+        }
+        self.resolve(step)
+    }
+
+    /// Reuse the original destructive-work authorization on a retry.
+    pub(super) fn flags(&self, flags: RestoreFlags) -> RestoreFlags {
+        self.stored
+            .restore
+            .as_ref()
+            .map(|pending| RestoreFlags {
+                discard_work: pending.discard_work,
+                discard_resolution: pending.discard_resolution,
+            })
+            .unwrap_or(flags)
     }
 
     /// Check backend and workspace preconditions before changing anything.
@@ -144,17 +171,67 @@ impl<'a> Restorer<'a> {
             });
         }
 
-        if flags.discard_work && staging.is_some() {
-            self.vcs
-                .discard_stage(&self.workspace)
-                .map_err(contract_error)?;
-        }
-
         Ok(Preflight {
             binding,
             live,
             workspace_tree,
+            flags,
         })
+    }
+
+    /// Record the workspace intent before the first destructive write.
+    pub(super) fn begin_workspace(
+        &self,
+        step: &str,
+        target: &ResolvedRestore,
+        flags: RestoreFlags,
+    ) -> Result<(), Error> {
+        if self.stored.restore.is_some() {
+            return Ok(());
+        }
+        let mut updated = self.stored.clone();
+        updated.restore = Some(StoredRestore {
+            requested: step.to_string(),
+            target: target.revision.as_str().to_string(),
+            phase: RestorePhase::Workspace,
+            discard_work: flags.discard_work,
+            discard_resolution: flags.discard_resolution,
+            workspace: None,
+        });
+        metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)
+    }
+
+    /// Record that workspace application finished before moving source refs.
+    pub(super) fn begin_refs(
+        &self,
+        step: &str,
+        target: &ResolvedRestore,
+        flags: RestoreFlags,
+        workspace: WorkspaceOutcome,
+    ) -> Result<(), Error> {
+        if self
+            .stored
+            .restore
+            .as_ref()
+            .is_some_and(|pending| pending.phase == RestorePhase::Refs)
+        {
+            return Ok(());
+        }
+        let mut updated = self.stored.clone();
+        updated.restore = Some(StoredRestore {
+            requested: self
+                .stored
+                .restore
+                .as_ref()
+                .map(|pending| pending.requested.clone())
+                .unwrap_or_else(|| step.to_string()),
+            target: target.revision.as_str().to_string(),
+            phase: RestorePhase::Refs,
+            discard_work: flags.discard_work,
+            discard_resolution: flags.discard_resolution,
+            workspace: Some(workspace.as_str().to_string()),
+        });
+        metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)
     }
 
     /// Apply the target to a copied live workspace, or classify why that is
@@ -164,6 +241,25 @@ impl<'a> Restorer<'a> {
         target: &ResolvedRestore,
         preflight: &Preflight,
     ) -> Result<WorkspaceOutcome, Error> {
+        if let Some(pending) = self
+            .stored
+            .restore
+            .as_ref()
+            .filter(|pending| pending.phase == RestorePhase::Refs)
+        {
+            return pending
+                .workspace
+                .as_deref()
+                .and_then(WorkspaceOutcome::from_token)
+                .ok_or_else(|| {
+                    Error::failed("the restore journal has no workspace outcome".to_string())
+                });
+        }
+        if preflight.flags.discard_work && self.vcs.staging(&self.workspace).is_some() {
+            self.vcs
+                .discard_stage(&self.workspace)
+                .map_err(contract_error)?;
+        }
         if preflight.binding == WorkspaceBinding::Copied && preflight.live {
             let tree = preflight
                 .workspace_tree
@@ -189,13 +285,22 @@ impl<'a> Restorer<'a> {
 
     /// Clear source state whose held work the completed restore replaced.
     pub(super) fn finalise_record(&self) -> Result<(), Error> {
-        if self.stored.merge.is_some() || self.stored.resolution.is_some() {
-            let mut updated = self.stored.clone();
-            updated.merge = None;
-            updated.resolution = None;
-            metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)?;
-        }
-        Ok(())
+        let mut updated = self.stored.clone();
+        updated.merge = None;
+        updated.resolution = None;
+        updated.restore = None;
+        metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)
+    }
+}
+
+/// Explain how to finish an interrupted restore before starting another.
+pub(crate) fn pending_restore_error(name: &str, pending: &StoredRestore) -> Error {
+    Error::Denied {
+        operation: "restore".to_string(),
+        reason: format!(
+            "restore of '{name}' to {} is incomplete; rerun `litterbox restore {name} {}` to finish it before other sandbox work",
+            pending.target, pending.requested
+        ),
     }
 }
 
@@ -282,6 +387,7 @@ mod tests {
             vcs: None,
             merge: None,
             resolution: None,
+            restore: None,
         }
     }
 
@@ -453,6 +559,7 @@ mod tests {
             binding: WorkspaceBinding::Bound,
             live: false,
             workspace_tree: None,
+            flags: RestoreFlags::default(),
         };
 
         let outcome = restorer
