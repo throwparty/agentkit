@@ -1348,15 +1348,8 @@ impl Vcs for JjVcs {
         restore::restore(self, workspace, sandbox_of(workspace), revision)
     }
 
-    fn restore_preflight(&self, workspace: &Workspace, _revision: &Revision) -> Result<(), Error> {
-        let tip = self.tip(workspace)?;
-        if !self.conflicts(&tip)?.is_empty() {
-            return Err(Error::Backend {
-                operation: "restore".to_string(),
-                message: "the shared commit is conflicted; resolve it first".to_string(),
-            });
-        }
-        Ok(())
+    fn restore_preflight(&self, workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
+        restore::preflight(self, workspace, sandbox_of(workspace), revision).map(|_| ())
     }
 
     fn export(&self) -> Result<(), Error> {
@@ -1401,7 +1394,7 @@ mod tests {
 
     use super::JjVcs;
     use crate::process::SystemRunner;
-    use crate::vcs::{Revision, Vcs};
+    use crate::vcs::{Revision, Vcs, Workspace};
 
     fn runner() -> SystemRunner {
         super::system_runner()
@@ -1536,6 +1529,103 @@ mod tests {
             .expect("second restore");
         assert!(!again.created, "the tree already matches");
         assert_eq!(again.revision, restored.revision);
+    }
+
+    #[test]
+    fn restore_preflight_rejects_a_missing_workspace_without_moving_refs() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let vcs =
+            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let target = vcs.tip(&workspace).expect("target");
+        let before = (
+            vcs.tip(&workspace).expect("tip"),
+            vcs.sandbox_tip(&workspace).expect("sandbox"),
+            vcs.synced(&workspace).expect("synced"),
+        );
+        std::fs::remove_dir_all(vcs.workspace("demo")).expect("remove workspace");
+
+        let error = vcs
+            .restore_preflight(&workspace, &target)
+            .expect_err("missing workspace");
+        assert!(error.to_string().contains("absent"));
+        let after = (
+            vcs.tip(&workspace).expect("tip"),
+            vcs.sandbox_tip(&workspace).expect("sandbox"),
+            vcs.synced(&workspace).expect("synced"),
+        );
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn restore_preflight_rejects_an_unknown_revision_without_moving_refs() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let vcs =
+            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let before = (
+            vcs.tip(&workspace).expect("tip"),
+            vcs.sandbox_tip(&workspace).expect("sandbox"),
+            vcs.synced(&workspace).expect("synced"),
+        );
+
+        let error = vcs
+            .restore_preflight(&workspace, &Revision::new("0".repeat(40)))
+            .expect_err("unknown revision");
+        assert!(
+            matches!(error, crate::vcs::Error::Backend { .. }),
+            "{error:?}"
+        );
+        let after = (
+            vcs.tip(&workspace).expect("tip"),
+            vcs.sandbox_tip(&workspace).expect("sandbox"),
+            vcs.synced(&workspace).expect("synced"),
+        );
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn restore_preflight_rejects_a_conflicted_tip_without_moving_refs() {
+        let (vcs, merge, base, _host, _data) = conflicted_vcs();
+        let workspace = Workspace::from_branch("litterbox/demo");
+        vcs.set_tip(&workspace, &merge).expect("conflicted tip");
+        let before = (
+            vcs.tip(&workspace).expect("tip"),
+            vcs.sandbox_tip(&workspace).expect("sandbox"),
+            vcs.synced(&workspace).expect("synced"),
+        );
+
+        let error = vcs
+            .restore_preflight(&workspace, &base)
+            .expect_err("conflicted tip");
+        assert!(error.to_string().contains("conflicted"));
+        let after = (
+            vcs.tip(&workspace).expect("tip"),
+            vcs.sandbox_tip(&workspace).expect("sandbox"),
+            vcs.synced(&workspace).expect("synced"),
+        );
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn restore_preflight_leaves_dirty_work_to_the_orchestrator() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let vcs =
+            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let target = vcs.tip(&workspace).expect("target");
+        let pending = vcs.workspace("demo").join("pending.txt");
+        std::fs::write(&pending, "pending").expect("dirty workspace");
+
+        vcs.restore_preflight(&workspace, &target)
+            .expect("dirty work is the orchestrator's decision");
+        assert_eq!(
+            std::fs::read_to_string(pending).expect("pending"),
+            "pending"
+        );
     }
 
     #[test]
