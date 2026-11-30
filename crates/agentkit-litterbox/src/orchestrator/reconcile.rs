@@ -525,7 +525,18 @@ impl<'a> Reconciler<'a> {
 
     /// Replace the recorded workspace content with the branch tree.
     async fn adopt(&self, branch: &Revision, sandbox: &Revision) -> Result<(), Error> {
-        self.replace_workspace_with(branch, sandbox).await?;
+        if let Err(error) = self.replace_workspace_with(branch, sandbox).await {
+            let base = self
+                .vcs
+                .synced(&self.workspace_handle())
+                .map_err(contract_error)?;
+            self.store_merge(&base, sandbox, branch)?;
+            return Err(Error::failed(format!(
+                "{error}; run `litterbox restore {} {} --discard-work` before more tools",
+                self.stored.sandbox.name,
+                branch.as_str()
+            )));
+        }
         let workspace = self.workspace_handle();
         self.vcs
             .set_sandbox_tip(&workspace, branch)
@@ -581,6 +592,20 @@ impl<'a> Reconciler<'a> {
         target: &Revision,
         old_tree: &TreeId,
     ) -> Result<(), Error> {
+        self.replace_workspace_from_tree_inner(target, old_tree)
+            .await
+            .map_err(|error| {
+                Error::failed(format!(
+                    "workspace replacement may be partial and must be retried: {error}"
+                ))
+            })
+    }
+
+    async fn replace_workspace_from_tree_inner(
+        &self,
+        target: &Revision,
+        old_tree: &TreeId,
+    ) -> Result<(), Error> {
         let workspace = self.workspace_handle();
         let new_tree = self.vcs.tree(target).map_err(contract_error)?;
 
@@ -597,86 +622,32 @@ impl<'a> Reconciler<'a> {
             .map_err(|error| Error::failed(format!("could not read staged links: {error}")))?;
 
         let path = self.workspace_path().await?;
-
-        // Remove obsolete tracked paths before uploading. A file replaced by a
-        // directory, or the reverse, would otherwise collide with the old
-        // entry. Empty directories left behind are removed too; a directory
-        // holding ignored files is left alone because rmdir fails.
         let deleted = self
             .vcs
             .deleted_paths(old_tree, &new_tree)
             .map_err(contract_error)?;
-        if !deleted.is_empty() {
-            let mut command = vec!["rm".to_string(), "-rf".to_string(), "--".to_string()];
-            let mut directories: Vec<PathBuf> = Vec::new();
-            for relative in &deleted {
-                command.push(format!("{path}/{}", relative.display()));
-                let mut parent = relative.parent();
-                while let Some(directory) = parent {
-                    if directory.as_os_str().is_empty() {
-                        break;
-                    }
-                    if !directories.iter().any(|seen| seen == directory) {
-                        directories.push(directory.to_path_buf());
-                    }
-                    parent = directory.parent();
-                }
-            }
-            let execution = self
-                .selected
-                .core()
-                .exec(&self.stored.sandbox, &command)
-                .await?;
-            if execution.exit_code != 0 {
-                return Err(Error::failed(format!(
-                    "removing obsolete paths failed: {}",
-                    execution.stderr.trim()
-                )));
-            }
-
-            // Deepest first, so a parent can become empty after its child.
-            directories.sort_by_key(|directory| std::cmp::Reverse(directory.components().count()));
-            for directory in directories {
-                let command = vec![
-                    "rmdir".to_string(),
-                    "--".to_string(),
-                    format!("{path}/{}", directory.display()),
-                ];
-                let _ = self
-                    .selected
-                    .core()
-                    .exec(&self.stored.sandbox, &command)
-                    .await;
-            }
-        }
-
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| Error::failed(format!("could not name the replacement: {error}")))?
+            .as_nanos();
+        let incoming = format!("{path}/.litterbox-incoming-{unique}");
         self.selected
             .core()
-            .upload(&self.stored.sandbox, staging.path(), &path)
+            .upload(&self.stored.sandbox, staging.path(), &incoming)
             .await?;
 
-        for (relative, target) in symlinks {
-            let command = vec![
-                "ln".to_string(),
-                "-sfn".to_string(),
-                "--".to_string(),
-                target.to_string_lossy().into_owned(),
-                format!("{path}/{}", relative.display()),
-            ];
-            let execution = self
-                .selected
-                .core()
-                .exec(&self.stored.sandbox, &command)
-                .await?;
-            if execution.exit_code != 0 {
-                return Err(Error::failed(format!(
-                    "restoring the symlink {} failed: {}",
-                    relative.display(),
-                    execution.stderr.trim()
-                )));
-            }
+        let command = replacement_command(&path, &incoming, &deleted, &symlinks);
+        let execution = self
+            .selected
+            .core()
+            .exec(&self.stored.sandbox, &command)
+            .await?;
+        if execution.exit_code != 0 {
+            return Err(Error::failed(format!(
+                "applying the replacement failed: {}",
+                execution.stderr.trim()
+            )));
         }
-
         Ok(())
     }
 
@@ -742,6 +713,71 @@ impl<'a> Reconciler<'a> {
             .await?
             .workspace)
     }
+}
+
+/// Build one positional-argument replacement script. Paths and link targets
+/// never become shell source.
+fn replacement_command(
+    root: &str,
+    incoming: &str,
+    deleted: &[PathBuf],
+    symlinks: &[(PathBuf, PathBuf)],
+) -> Vec<String> {
+    const SCRIPT: &str = r#"
+set -eu
+root=$1
+incoming=$2
+deleted_count=$3
+link_count=$4
+shift 4
+mkdir -p -- "$incoming"
+i=0
+while [ "$i" -lt "$deleted_count" ]; do
+    relative=$1
+    shift
+    rm -rf -- "$root/$relative"
+    parent=$(dirname -- "$relative")
+    while [ "$parent" != "." ] && [ "$parent" != "/" ]; do
+        rmdir -- "$root/$parent" 2>/dev/null || true
+        parent=$(dirname -- "$parent")
+    done
+    i=$((i + 1))
+done
+cp -a -- "$incoming/." "$root/"
+i=0
+while [ "$i" -lt "$link_count" ]; do
+    relative=$1
+    target=$2
+    shift 2
+    rm -rf -- "$root/$relative"
+    mkdir -p -- "$(dirname -- "$root/$relative")"
+    ln -s -- "$target" "$root/$relative"
+    i=$((i + 1))
+done
+for stale in "$root"/.litterbox-incoming-*; do
+    if [ -e "$stale" ]; then
+        rm -rf -- "$stale"
+    fi
+done
+"#;
+    let mut command = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        SCRIPT.to_string(),
+        "litterbox-replace".to_string(),
+        root.to_string(),
+        incoming.to_string(),
+        deleted.len().to_string(),
+        symlinks.len().to_string(),
+    ];
+    for relative in deleted {
+        command.push(relative.to_string_lossy().into_owned());
+    }
+    for (relative, target) in symlinks {
+        command.push(relative.to_string_lossy().into_owned());
+        command.push(target.to_string_lossy().into_owned());
+    }
+    command
 }
 
 /// Remove every symlink under `root`, returning each link's relative path and
@@ -846,5 +882,79 @@ mod tests {
         };
         assert_eq!(merge_state(Some(&held)), Merge::Pending);
         assert_eq!(merge_state(None), Merge::None);
+    }
+
+    fn record() -> StoredSandbox {
+        StoredSandbox {
+            sandbox: crate::sandbox::contract::SandboxRecord {
+                name: "demo".to_string(),
+                backend: "test".to_string(),
+                project_slug: "project".to_string(),
+                data: toml::from_str("steps = []").expect("backend data"),
+            },
+            branch_name: "litterbox/demo".to_string(),
+            remote: false,
+            binding: None,
+            vcs: None,
+            merge: None,
+            resolution: None,
+            restore: None,
+        }
+    }
+
+    #[test]
+    fn replacement_arguments_keep_paths_out_of_shell_source() {
+        let deleted = PathBuf::from("dir/a; rm -rf /");
+        let link = PathBuf::from("link");
+        let target = PathBuf::from("$(touch /tmp/injected)");
+        let command = replacement_command(
+            "/work space",
+            "/work space/.litterbox-incoming-1",
+            std::slice::from_ref(&deleted),
+            &[(link.clone(), target.clone())],
+        );
+
+        assert!(!command[2].contains("rm -rf /"));
+        assert!(!command[2].contains("$(touch"));
+        assert_eq!(command[3], "litterbox-replace");
+        assert_eq!(
+            &command[4..8],
+            ["/work space", "/work space/.litterbox-incoming-1", "1", "1"]
+        );
+        assert_eq!(
+            &command[8..],
+            ["dir/a; rm -rf /", "link", "$(touch /tmp/injected)"]
+        );
+    }
+
+    #[tokio::test]
+    async fn replacement_uses_one_upload_and_one_exec() {
+        let records = tempfile::TempDir::new().expect("records");
+        let backend = Arc::new(crate::testing::TestBackend::new());
+        let selected = crate::sandbox::selected::Selected::new("test", backend.clone());
+        let vcs: Arc<dyn Vcs> = Arc::new(crate::testing::TestVcs::new());
+        let stored = record();
+        let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+
+        reconciler
+            .replace_workspace_from_tree(&Revision::new("target"), &TreeId::new("old"))
+            .await
+            .expect("replacement");
+
+        let entries = backend.calls().entries();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.starts_with("upload:"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.starts_with("exec:") && entry.ends_with(":start"))
+                .count(),
+            1
+        );
     }
 }
