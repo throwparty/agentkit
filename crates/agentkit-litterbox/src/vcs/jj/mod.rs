@@ -1524,11 +1524,27 @@ mod tests {
             "the restore commit is clean"
         );
 
+        let bound = vcs.workspace("demo");
+        std::fs::write(bound.join("pending.txt"), "pending\n").expect("pending file");
+        std::fs::write(bound.join("file.txt"), "pending\n").expect("pending edit");
+        let target_tree = vcs.tree(&Revision::new(one.clone())).expect("target tree");
         let again = vcs
             .restore(&workspace, &Revision::new(one))
             .expect("second restore");
         assert!(!again.created, "the tree already matches");
         assert_eq!(again.revision, restored.revision);
+        assert!(!bound.join("pending.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(bound.join("file.txt")).expect("restored content"),
+            "one\n"
+        );
+        let observed = vcs.observe(&workspace, &bound).expect("observed tree");
+        assert_eq!(observed, target_tree);
+        let working_tip = super::ops::commit_id(&runner(), &bound, "@").expect("working tip");
+        assert_eq!(
+            vcs.tree(&Revision::new(working_tip)).expect("working tree"),
+            target_tree
+        );
     }
 
     #[test]
