@@ -72,8 +72,7 @@ pub(super) fn restore(
     // must surface as a race rather than being overwritten by a commit
     // parented on the old tip.
     let reference = format!("refs/heads/{}", workspace.branch().as_str());
-    ops::git_update_ref(vcs.runner(), &vcs.root, &reference, &commit, tip.as_str())?;
-    ops::jj_ok(vcs.runner(), &vcs.root, &["git", "import"])?;
+    vcs.update_shared_ref(&reference, &commit, tip.as_str())?;
     // The restore commit is now both the shared and the sandbox tip. Start a
     // fresh child so editing the workspace cannot rewrite either.
     vcs.write_sandbox(sandbox, &commit)?;
