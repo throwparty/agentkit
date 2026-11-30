@@ -258,12 +258,16 @@ impl SandboxServer {
             .await
             .map_err(map_contract)?;
         let response = SandboxPortsResponse {
-            name: args.sandbox,
+            name: args.sandbox.clone(),
             forwarded_ports,
         };
         let content = ContentBlock::json(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        Ok(CallToolResult::success(vec![content]))
+        let status = project
+            .source_status(&args.sandbox)
+            .await
+            .map_err(map_contract)?;
+        success_with_recovery(content, None, Some(WorkspaceBlock::from_status(status)))
     }
 
     #[tool(
@@ -279,9 +283,10 @@ impl SandboxServer {
             .source_status(&args.sandbox)
             .await
             .map_err(map_contract)?;
+        let block = WorkspaceBlock::from_status(status.clone());
         let content = ContentBlock::json(status)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        Ok(CallToolResult::success(vec![content]))
+        success_with_recovery(content, None, Some(block))
     }
 
     #[tool(
@@ -306,6 +311,14 @@ impl SandboxServer {
             }
         }
         .map_err(map_contract)?;
+        let mut block = performed.block();
+        if block.is_none() {
+            block = project
+                .source_status(&args.sandbox)
+                .await
+                .ok()
+                .map(WorkspaceBlock::from_status);
+        }
         let resolved = performed.value;
         let response = serde_json::json!({
             "sandbox": args.sandbox,
@@ -323,7 +336,7 @@ impl SandboxServer {
         });
         let content = ContentBlock::json(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        success_with_recovery(content, performed.recovery, None)
+        success_with_recovery(content, performed.recovery, block)
     }
 
     #[tool(
@@ -341,7 +354,15 @@ impl SandboxServer {
                 .await
                 .map_err(map_contract)?;
             let slice = slice_content(&content, args.offset, args.limit);
-            return Ok(CallToolResult::success(vec![ContentBlock::text(slice)]));
+            let status = project
+                .source_status(&args.sandbox)
+                .await
+                .map_err(map_contract)?;
+            return success_with_recovery(
+                ContentBlock::text(slice),
+                None,
+                Some(WorkspaceBlock::from_status(status)),
+            );
         }
         let performed = read_in_sandbox(
             &*project,
@@ -2150,6 +2171,48 @@ mod tests {
             json["forwarded_ports"][0].get("container").is_none(),
             "no mechanism vocabulary leaks: {json}"
         );
+    }
+
+    #[tokio::test]
+    async fn ports_and_status_append_workspace_blocks() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let selected = Selected::new("test", backend.clone())
+            .with_lifecycle(backend.clone())
+            .with_forwarding(backend);
+        let config = Config::default();
+        let project = Sandboxes::for_test(
+            config.clone(),
+            Arc::new(TestVcs::new()),
+            false,
+            "project".to_string(),
+            records.path().to_path_buf(),
+            selected,
+        )
+        .with_source(RecordedSource::Jj);
+        let record_lookup: Arc<RecordLookup> = Arc::new(|_, _| Ok(None));
+        let open_recorded: Arc<OpenRecorded> = Arc::new(|_, _| unreachable!());
+        let server = server_with_startup(config, project, record_lookup, open_recorded);
+        let project = server.project_for("demo").expect("project");
+        project.create("demo").await.expect("create");
+
+        let ports = server
+            .sandbox_ports(Parameters(SandboxPortsArgs {
+                sandbox: "demo".to_string(),
+            }))
+            .await
+            .expect("ports");
+        let status = server
+            .sandbox_status(Parameters(SandboxStatusArgs {
+                sandbox: "demo".to_string(),
+            }))
+            .await
+            .expect("status");
+
+        assert_eq!(ports.content.len(), 2, "{ports:?}");
+        assert_eq!(status.content.len(), 2, "{status:?}");
+        let block = serde_json::to_value(&status.content[1]).expect("workspace block");
+        assert!(block.to_string().contains("clean"), "{block}");
     }
 
     #[test]

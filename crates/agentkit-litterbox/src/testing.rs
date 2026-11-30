@@ -15,7 +15,7 @@ use crate::sandbox::contract::{
     SandboxAction, SandboxRecord, SandboxStatus, Scope, Workspace,
 };
 use crate::sandbox::environment::{Origin, Provenance, StepProvenance};
-use crate::sandbox::facets::Lifecycle;
+use crate::sandbox::facets::{Forwarding, Lifecycle};
 use crate::sandbox::report::{EgressPosture, Fallback, Readiness, State};
 
 pub mod vcs;
@@ -772,6 +772,15 @@ impl Backend for TestBackend {
 
     fn contribution_support(&self) -> Vec<ContributionSupport> {
         self.support.clone()
+    }
+}
+
+impl Forwarding for TestBackend {
+    fn forwards<'a>(
+        &'a self,
+        _sandbox: &'a SandboxRecord,
+    ) -> BoxFuture<'a, Result<Vec<crate::sandbox::contract::Forward>, Error>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
