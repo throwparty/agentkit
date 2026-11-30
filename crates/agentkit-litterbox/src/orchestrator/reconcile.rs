@@ -10,6 +10,7 @@ use tempfile::TempDir;
 
 use crate::metadata_store::{self, StoredMerge, StoredSandbox};
 use crate::orchestrator::outcome::{ConflictView, ResolutionView, SourceStatus, WorkspaceBlock};
+use crate::orchestrator::restore::pending_restore_error;
 use crate::orchestrator::service::contract_error;
 use crate::orchestrator::source::{self, Action, Merge, SourceState, Step};
 use crate::sandbox::contract::{Error, SnapshotSelector, WorkspaceBinding};
@@ -91,6 +92,9 @@ impl<'a> Reconciler<'a> {
     }
 
     async fn run(&self, action: Action, message: Option<&str>) -> Result<Reconciled, Error> {
+        if let Some(pending) = &self.stored.restore {
+            return Err(pending_restore_error(&self.stored.sandbox.name, pending));
+        }
         let message = message.unwrap_or("litterbox: snapshot");
         for _ in 0..MAX_ATTEMPTS {
             match self.attempt(action, message).await? {

@@ -359,6 +359,7 @@ impl Sandboxes {
             vcs: Some(self.tool().to_string()),
             merge: None,
             resolution: None,
+            restore: None,
         };
 
         if let Err(error) =
@@ -629,6 +630,7 @@ impl Sandboxes {
             vcs: stored.vcs.clone(),
             merge: stored.merge.clone(),
             resolution: stored.resolution.clone(),
+            restore: stored.restore.clone(),
         };
         if let Err(error) =
             metadata_store::store_sandbox_at(&self.records_dir, &updated.sandbox.name, &updated)
@@ -694,7 +696,7 @@ impl Sandboxes {
 
     /// Whether deleting `stored` would drop work the shared branch does not have.
     fn unmerged(&self, stored: &StoredSandbox, workspace: &VcsWorkspace) -> Result<bool, Error> {
-        if stored.resolution.is_some() {
+        if stored.resolution.is_some() || stored.restore.is_some() {
             return Ok(true);
         }
         self.unmerged_refs(workspace)
@@ -1830,9 +1832,12 @@ impl Sandboxes {
         let stored = self.stored(name)?;
         let selected = self.select_for(&stored.sandbox, "restore").await?;
         let restorer = Restorer::new(&self.vcs, &stored, &selected, &self.records_dir);
-        let target = restorer.resolve(step)?;
+        let target = restorer.resolve_target(step)?;
+        let flags = restorer.flags(flags);
         let preflight = restorer.preflight(&target, flags).await?;
+        restorer.begin_workspace(step, &target, flags)?;
         let workspace = restorer.apply_workspace(&target, &preflight).await?;
+        restorer.begin_refs(step, &target, flags, workspace)?;
         let restored = restorer.restore_revision(&target)?;
         restorer.finalise_record()?;
 
@@ -2336,7 +2341,8 @@ mod seam_tests {
     use crate::sandbox::mapping::{FailureClass, SurfaceClass};
     use crate::sandbox::report::State;
     use crate::sandbox::selected::Selected;
-    use crate::testing::{TestBackend, TestVcs};
+    use crate::testing::vcs::Operation;
+    use crate::testing::{FaultPoint, TestBackend, TestVcs};
     use crate::vcs::{Error as VcsError, HistoryStep, Revision};
 
     fn scratch() -> TempDir {
@@ -2526,6 +2532,85 @@ mod seam_tests {
                 .contains(&("workspace".to_string(), "tree".to_string())),
             "cleanup uses the observed workspace tree, not the sandbox commit"
         );
+    }
+
+    #[tokio::test]
+    async fn restore_retries_after_refs_landed_and_clears_the_journal() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("branch")
+                .with_observed_tree("workspace")
+                .with_history(vec![
+                    HistoryStep {
+                        revision: Revision::new("branch"),
+                        time: 2,
+                        description: "current".to_string(),
+                        synced: false,
+                    },
+                    HistoryStep {
+                        revision: Revision::new("target"),
+                        time: 1,
+                        description: "older".to_string(),
+                        synced: false,
+                    },
+                ]),
+        );
+        let sandboxes = Sandboxes::for_test(
+            Config::default(),
+            vcs.clone(),
+            false,
+            "project".to_string(),
+            records.path().to_path_buf(),
+            selected(backend),
+        );
+        sandboxes.create("demo").await.expect("create");
+        vcs.fail_once(Operation::Restore, FaultPoint::After);
+
+        let error = sandboxes
+            .restore(
+                "demo",
+                "2",
+                RestoreFlags {
+                    discard_work: true,
+                    discard_resolution: false,
+                },
+            )
+            .await
+            .expect_err("the ref write landed before the failure");
+        assert!(error.to_string().contains("Restore"), "{error}");
+        let pending = current_record(records.path(), "demo");
+        let journal = pending.restore.as_ref().expect("restore journal");
+        assert_eq!(journal.phase, metadata_store::RestorePhase::Refs);
+        assert_eq!(journal.requested, "2");
+        assert_eq!(journal.target, "target");
+        assert_eq!(vcs.restored().len(), 1);
+
+        let error = sandboxes
+            .exec("demo", &["true".to_string()])
+            .await
+            .expect_err("ordinary work is held");
+        assert!(error.to_string().contains("incomplete"), "{error}");
+        let error = sandboxes
+            .restore("demo", "1", RestoreFlags::default())
+            .await
+            .expect_err("a different target is held");
+        assert!(error.to_string().contains("incomplete"), "{error}");
+
+        let restored = sandboxes
+            .restore("demo", "2", RestoreFlags::default())
+            .await
+            .expect("retry converges");
+        assert_eq!(restored.target, "target");
+        assert_eq!(restored.revision, "target");
+        assert_eq!(vcs.restored().len(), 2);
+        let stored = current_record(records.path(), "demo");
+        assert!(stored.restore.is_none());
+        assert!(stored.merge.is_none());
+        assert!(stored.resolution.is_none());
     }
 
     #[tokio::test]
@@ -2719,6 +2804,7 @@ mod seam_tests {
             vcs: None,
             merge: None,
             resolution: None,
+            restore: None,
         }
     }
 

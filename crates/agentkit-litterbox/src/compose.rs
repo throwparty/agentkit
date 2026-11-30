@@ -479,6 +479,7 @@ mod tests {
             vcs: tool.map(str::to_string),
             merge: None,
             resolution: None,
+            restore: None,
         }
     }
 

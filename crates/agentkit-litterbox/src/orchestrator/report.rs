@@ -30,7 +30,7 @@ impl Deref for Report {
 pub(super) fn source_state(stored: &StoredSandbox, conflicted: Option<bool>) -> &'static str {
     if stored.resolution.is_some() {
         "resolving"
-    } else if stored.merge.is_some() || conflicted.unwrap_or(false) {
+    } else if stored.merge.is_some() || stored.restore.is_some() || conflicted.unwrap_or(false) {
         "diverged"
     } else {
         "clean"
@@ -76,6 +76,7 @@ mod tests {
             vcs: None,
             merge: None,
             resolution: None,
+            restore: None,
         }
     }
 

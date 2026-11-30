@@ -1788,6 +1788,11 @@ mod tests {
         let one = super::ops::commit_id(&runner(), &root, "@").expect("one");
         vcs.set_tip(&workspace, &Revision::new(one.clone()))
             .expect("tip");
+        jj(&root, &["new", &one, "-m", "two"]);
+        std::fs::write(root.join("file.txt"), "two\n").expect("write");
+        let two = super::ops::commit_id(&runner(), &root, "@").expect("two");
+        vcs.set_tip(&workspace, &Revision::new(two))
+            .expect("second tip");
 
         let restored = vcs
             .restore(&workspace, &Revision::new(one.clone()))
