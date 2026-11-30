@@ -180,6 +180,7 @@ pub struct TestBackend {
     create_gate: Option<Gate>,
     exec_gate: Option<Gate>,
     upload_faults: Mutex<Vec<FaultPoint>>,
+    exec_faults: Mutex<Vec<String>>,
 }
 
 impl Default for TestBackend {
@@ -209,6 +210,7 @@ impl TestBackend {
             create_gate: None,
             exec_gate: None,
             upload_faults: Mutex::new(Vec::new()),
+            exec_faults: Mutex::new(Vec::new()),
         }
     }
 
@@ -315,6 +317,14 @@ impl TestBackend {
             .lock()
             .expect("test backend lock")
             .push(point);
+    }
+
+    /// Return the next exec with a nonzero status and this diagnostic.
+    pub fn fail_next_exec(&self, stderr: &str) {
+        self.exec_faults
+            .lock()
+            .expect("test backend lock")
+            .push(stderr.to_string());
     }
 
     /// The create requests this backend has seen, in order.
@@ -507,6 +517,19 @@ impl Backend for TestBackend {
                 .insert(sandbox.name.clone(), environment);
             if let Some(gate) = &self.exec_gate {
                 gate.wait().await;
+            }
+            let failure = self
+                .exec_faults
+                .lock()
+                .map_err(|_| Error::failed("test backend lock poisoned"))?
+                .pop();
+            if let Some(stderr) = failure {
+                self.calls.record(format!("exec:{}:end", sandbox.name));
+                return Ok(Execution {
+                    exit_code: 1,
+                    stdout: String::new(),
+                    stderr,
+                });
             }
             let script = command.last().cloned().unwrap_or_default();
             if let Some(path) = script.split_whitespace().find(|part| part.starts_with('/')) {
