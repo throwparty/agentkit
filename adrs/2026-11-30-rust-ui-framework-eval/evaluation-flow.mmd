@@ -1,0 +1,11 @@
+flowchart TD
+  F["Shared fixture and protocol<br/>FR-001..FR-007"] --> P["One project per framework<br/>poc/&lt;framework&gt;/ (FR-008)"]
+  P --> B{"Builds from a clean target dir?"}
+  B -->|no| X["Record error, versions tried, time spent<br/>FR-012"]
+  B -->|yes| W{"Mapped window on this host's Wayland session?"}
+  W -->|no| X
+  W -->|yes| S{"Layered script passes twice<br/>AC-003"}
+  S -->|no| X
+  S -->|yes| M["Measure build time, LOC, crates, binary<br/>FR-011"]
+  M --> R["evaluation.md matrix, recommendation, fallback<br/>FR-013"]
+  X --> R

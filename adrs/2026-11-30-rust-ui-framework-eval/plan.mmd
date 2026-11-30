@@ -1,0 +1,33 @@
+flowchart LR
+  PROTO["Fixture, behaviours and script<br/>held in plan.md"]
+  PROBE["poc/probe<br/>window, text field, Enter, theme toggle"]
+
+  PROTO --> EGUI["poc/egui<br/>detached crate, baseline"]
+  PROTO --> GPUI["poc/gpui<br/>detached crate, gpui + gpui-component"]
+  PROTO --> XILEM["poc/xilem<br/>detached crate"]
+  PROTO --> RUNE["poc/rune<br/>detached crate, pinned dev rev + patches"]
+  PROTO --> REFRACT["poc/refract<br/>detached crate"]
+
+  PROBE --> EGUI
+  PROBE --> GPUI
+  PROBE --> XILEM
+  PROBE --> RUNE
+  PROBE --> REFRACT
+
+  EGUI --> MEASURE["poc/measure.sh<br/>build time, LOC, crates, binary"]
+  GPUI --> MEASURE
+  XILEM --> MEASURE
+  RUNE --> MEASURE
+  REFRACT --> MEASURE
+
+  EGUI --> EVIDENCE["poc/&lt;framework&gt;/evidence<br/>screenshots, transcripts"]
+  GPUI --> EVIDENCE
+  XILEM --> EVIDENCE
+  RUNE --> EVIDENCE
+  REFRACT --> EVIDENCE
+
+  MEASURE --> REPORT["evaluation.md<br/>matrix, narrative, recommendation"]
+  EVIDENCE --> REPORT
+
+  SHELL["repository devshell<br/>direnv at the root, graphics inputs added"] --> MEASURE
+  SHELL --> EVIDENCE

@@ -1,0 +1,50 @@
+window "Messaging - bubbles on, light":
+  header:
+    row:
+      text "Messaging" bold
+      spacer
+      button "Settings" id="settings"
+  row:
+    col 260:
+      section "Conversations":
+        list:
+          slot "Ada Lovelace" active id="conv-ada":
+            text "Agreed. Shall we put the diagram in the appendix?" muted size=small
+          slot "Grace Hopper":
+            text "Then the compiler should refuse it outright." muted size=small
+          slot "Alan Turing":
+            text "I will write up the halting argument tonight." muted size=small
+          slot "Katherine Johnson":
+            text "Trajectory checked twice. It holds." muted size=small
+    col fill:
+      section "Ada Lovelace":
+        col:
+          row:
+            text "Ada Lovelace" bold
+            spacer
+            text "bubbles on" muted size=small
+          divider
+          row:
+            spacer
+            panel:
+              col:
+                text "The analytical engine has no pretensions whatever to originate anything." size=small
+                text "09:12" muted size=small
+          row:
+            panel:
+              col:
+                text "That is the point I keep making about the note G loop." size=small
+                text "09:18" muted size=small
+          row:
+            spacer
+            panel:
+              col:
+                text "Agreed. Shall we put the diagram in the appendix?" size=small
+                text "09:21" muted size=small
+      row:
+        input placeholder="Message Ada Lovelace" id="composer"
+        button "Send" primary id="send"
+
+annotation "Conversation selection.\nFour fixed conversations in fixture order.\nOne row is selected; picking another\nswaps the main pane." target="conv-ada" position=left
+annotation "Conversation view.\nAuthor, time and body per message.\nBubbles on: aligned filled blocks,\nYou on the right, everyone else left." target="conv-ada" position=right
+annotation "Composer.\nEnter or Send appends to the selected\nconversation and clears the field." target="send" position=top
