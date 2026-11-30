@@ -73,6 +73,34 @@ pub struct StoredResolution {
     pub resolved: Option<String>,
 }
 
+/// The durable step a restore has reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RestorePhase {
+    /// The target still needs to be applied to the workspace.
+    Workspace,
+    /// The workspace is applied and the source refs need to converge.
+    Refs,
+}
+
+/// A restore interrupted between workspace, ref, and record updates.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct StoredRestore {
+    /// The step argument the operator originally supplied.
+    pub requested: String,
+    /// The stable revision selected before any mutation.
+    pub target: String,
+    /// The mutation phase a retry must resume.
+    pub phase: RestorePhase,
+    /// Whether the original operation authorised discarding work.
+    pub discard_work: bool,
+    /// Whether the original operation authorised discarding a resolution.
+    pub discard_resolution: bool,
+    /// The completed workspace outcome token, once refs are in progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
 /// A sandbox as persisted: the contract's record plus the branch it was paired
 /// with. The SCM mode stays out of the contract on purpose.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -97,6 +125,9 @@ pub struct StoredSandbox {
     /// The resolution the agent is working on, when one is open.
     #[serde(default)]
     pub resolution: Option<StoredResolution>,
+    /// The restore whose workspace and refs must converge before other work.
+    #[serde(default)]
+    pub restore: Option<StoredRestore>,
 }
 
 impl StoredSandbox {
@@ -329,6 +360,7 @@ mod record_tests {
             vcs: None,
             merge: None,
             resolution: None,
+            restore: None,
         }
     }
 

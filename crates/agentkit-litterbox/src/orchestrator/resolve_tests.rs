@@ -88,6 +88,7 @@ fn stored() -> StoredSandbox {
         vcs: None,
         merge: None,
         resolution: None,
+        restore: None,
     }
 }
 

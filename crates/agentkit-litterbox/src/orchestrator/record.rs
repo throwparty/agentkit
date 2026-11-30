@@ -145,6 +145,7 @@ mod tests {
             vcs: Some("jj".to_string()),
             merge: None,
             resolution: None,
+            restore: None,
         }
     }
 

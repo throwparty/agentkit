@@ -42,13 +42,7 @@ pub(super) fn restore(
     let (tip, target_tree) = preflight(vcs, workspace, sandbox, target)?;
     let target_text = target.as_str();
     let tip_tree = vcs.tree(&tip)?;
-    let sandbox_tip = vcs.sandbox_tip(workspace)?;
-    let sandbox_tree = vcs.tree(&sandbox_tip)?;
-
-    if tip_tree == target_tree
-        && sandbox_tree == target_tree
-        && vcs.is_ancestor(&tip, &sandbox_tip)?
-    {
+    if tip_tree == target_tree {
         // The trees match, but the bound working copy can still carry pending
         // edits. Reset it to the requested tree so `--discard-work` really
         // discards them.
