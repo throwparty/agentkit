@@ -68,12 +68,101 @@ impl JjVcs {
             .map_err(|error| SandboxError::Config(error.to_string()))?;
         vcs.apply_config()
             .map_err(|error| SandboxError::Config(error.to_string()))?;
+        vcs.sync_bookmarks()
+            .map_err(|error| SandboxError::Config(error.to_string()))?;
         drop(guard);
         Ok(vcs)
     }
 
     fn runner(&self) -> &dyn CommandRunner {
         self.runner.as_ref()
+    }
+
+    /// Import Git's authoritative refs and verify that every shared bookmark
+    /// names the same single revision. A missing, conflicted, or stale jj view
+    /// fails closed instead of being overwritten by a later bookmark mutation.
+    fn sync_bookmarks(&self) -> Result<(), Error> {
+        if !self.root.join(".jj").is_dir() {
+            return Ok(());
+        }
+        ops::jj_ok(self.runner(), &self.root, &["git", "import"])?;
+        let refs = ops::git(
+            self.runner(),
+            &self.root,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/heads/litterbox/",
+            ],
+        )?;
+        for line in refs.lines().filter(|line| !line.trim().is_empty()) {
+            let (reference, expected) = line.split_once(' ').ok_or_else(|| Error::Backend {
+                operation: "reconcile jj bookmarks".to_string(),
+                message: format!("malformed Git ref row '{line}'"),
+            })?;
+            let branch = reference
+                .strip_prefix("refs/heads/")
+                .ok_or_else(|| Error::Backend {
+                    operation: "reconcile jj bookmarks".to_string(),
+                    message: format!("unexpected shared ref '{reference}'"),
+                })?;
+            let revset = format!("bookmarks({branch})");
+            let observed = ops::jj(
+                self.runner(),
+                &self.root,
+                &[
+                    "log",
+                    "--no-graph",
+                    "-r",
+                    &revset,
+                    "-T",
+                    "commit_id ++ \"\\n\"",
+                ],
+            )
+            .map_err(|error| Error::Backend {
+                operation: "reconcile jj bookmarks".to_string(),
+                message: format!(
+                    "Git ref {reference} names {expected}, but jj cannot resolve {branch}: {error}"
+                ),
+            })?;
+            let revisions: Vec<&str> = observed
+                .lines()
+                .map(str::trim)
+                .filter(|revision| !revision.is_empty())
+                .collect();
+            if revisions != [expected] {
+                return Err(Error::Backend {
+                    operation: "reconcile jj bookmarks".to_string(),
+                    message: format!(
+                        "Git ref {reference} names {expected}, but jj bookmark {branch} resolves to {}",
+                        revisions.join(" and ")
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Publish through Git's compare-and-swap, then make jj observe and verify
+    /// the landed revision. Repeating an already landed publish is a no-op.
+    pub(super) fn update_shared_ref(
+        &self,
+        reference: &str,
+        new: &str,
+        expected: &str,
+    ) -> Result<(), Error> {
+        self.sync_bookmarks()?;
+        let current = ops::git(self.runner(), &self.root, &["rev-parse", reference])?;
+        if current == new {
+            return Ok(());
+        }
+        ops::git_update_ref(self.runner(), &self.root, reference, new, expected)?;
+        self.sync_bookmarks().map_err(|error| Error::Backend {
+            operation: "reconcile a published jj bookmark".to_string(),
+            message: format!(
+                "{reference} may already name {new}; retry the operation to reconcile Git and jj: {error}"
+            ),
+        })
     }
 
     /// Apply the per-repo config string the clone includes.
@@ -547,6 +636,7 @@ impl Vcs for JjVcs {
         let _guard = self.lock()?;
         clone::ensure(self.runner(), &self.root, &self.host)?;
         self.apply_config()?;
+        self.sync_bookmarks()?;
         let workspace = self.workspace(sandbox);
         if workspace.exists() {
             return Err(Error::WorkspaceExists {
@@ -757,6 +847,7 @@ impl Vcs for JjVcs {
 
     fn delete_branch(&self, sandbox: &str) -> Result<(), Error> {
         let _guard = self.lock()?;
+        self.sync_bookmarks()?;
         let branch = branch_name(sandbox);
         let workspace = self.workspace(sandbox);
         let has_branch = ops::git(
@@ -882,13 +973,11 @@ impl Vcs for JjVcs {
     }
 
     fn set_tip(&self, workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
+        let _guard = self.lock()?;
         let branch = workspace.branch().as_str();
-        ops::jj_ok(
-            self.runner(),
-            &self.root,
-            &["bookmark", "set", branch, "-r", revision.as_str()],
-        )?;
-        Ok(())
+        let reference = format!("refs/heads/{branch}");
+        let current = ops::git(self.runner(), &self.root, &["rev-parse", &reference])?;
+        self.update_shared_ref(&reference, revision.as_str(), &current)
     }
 
     fn synced(&self, workspace: &Workspace) -> Result<Revision, Error> {
@@ -1004,15 +1093,7 @@ impl Vcs for JjVcs {
         let _guard = self.lock()?;
         let branch = workspace.branch().as_str();
         let reference = format!("refs/heads/{branch}");
-        ops::git_update_ref(
-            self.runner(),
-            &self.root,
-            &reference,
-            revision.as_str(),
-            expected.as_str(),
-        )?;
-        ops::jj_ok(self.runner(), &self.root, &["git", "import"])?;
-        Ok(())
+        self.update_shared_ref(&reference, revision.as_str(), expected.as_str())
     }
 
     fn observe(&self, workspace: &Workspace, staging: &Path) -> Result<TreeId, Error> {
@@ -1057,6 +1138,8 @@ impl Vcs for JjVcs {
     }
 
     fn ensure_refs(&self, workspace: &Workspace) -> Result<(), Error> {
+        let _guard = self.lock()?;
+        self.sync_bookmarks()?;
         let sandbox = sandbox_of(workspace);
         if ops::git(
             self.runner(),
@@ -1282,8 +1365,7 @@ impl Vcs for JjVcs {
             });
         }
         let reference = format!("refs/heads/{}", workspace.branch().as_str());
-        ops::git_update_ref(self.runner(), &self.root, &reference, &merged, tip.as_str())?;
-        ops::jj_ok(self.runner(), &self.root, &["git", "import"])?;
+        self.update_shared_ref(&reference, &merged, tip.as_str())?;
         let name = staging_name(sandbox);
         let _ = ops::jj_ok(self.runner(), &self.root, &["workspace", "forget", &name]);
         let _ = std::fs::remove_dir_all(&path);
@@ -1364,13 +1446,16 @@ impl JjVcs {
         let runner: Arc<dyn CommandRunner> = Arc::new(system_runner());
         ops::probe(runner.as_ref(), &host)
             .map_err(|error| SandboxError::Config(error.to_string()))?;
-        Ok(Self {
+        let vcs = Self {
             root,
             host,
             lock: Mutex::new(()),
             config: None,
             runner,
-        })
+        };
+        vcs.sync_bookmarks()
+            .map_err(|error| SandboxError::Config(error.to_string()))?;
+        Ok(vcs)
     }
 
     /// Attach a runner for deterministic fault injection.
@@ -1532,6 +1617,60 @@ mod tests {
                 if !status.success() {
                     return Err("could not inject the external ref update".to_string());
                 }
+            }
+            crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
+        }
+    }
+
+    struct ImportFailureRunner {
+        inner: SystemRunner,
+        reference: String,
+        updated: std::sync::atomic::AtomicBool,
+        failed: std::sync::atomic::AtomicBool,
+    }
+
+    impl ImportFailureRunner {
+        fn new(reference: String) -> Self {
+            Self {
+                inner: runner(),
+                reference,
+                updated: std::sync::atomic::AtomicBool::new(false),
+                failed: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl crate::process::CommandRunner for ImportFailureRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            env: Option<&std::collections::BTreeMap<String, String>>,
+            cwd: Option<&Path>,
+        ) -> Result<crate::process::CommandOutput, String> {
+            if program == "git"
+                && args.len() >= 2
+                && args[0] == "update-ref"
+                && args[1] == self.reference
+            {
+                let output =
+                    crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)?;
+                if output.success() {
+                    self.updated
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                return Ok(output);
+            }
+            if program == "jj"
+                && args == ["git", "import"]
+                && self.updated.load(std::sync::atomic::Ordering::SeqCst)
+                && !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Ok(crate::process::CommandOutput {
+                    status: 1,
+                    stderr: b"injected import failure".to_vec(),
+                    ..crate::process::CommandOutput::default()
+                });
             }
             crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
         }
@@ -1789,6 +1928,67 @@ mod tests {
         );
         assert_eq!(vcs.sandbox_tip(&workspace).expect("sandbox"), sandbox);
         assert_eq!(vcs.synced(&workspace).expect("synced"), synced);
+    }
+
+    #[test]
+    fn failed_import_is_retried_by_ensure_refs() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let expected = vcs.tip(&workspace).expect("expected");
+        let candidate = root_commit(&root, expected.as_str(), "candidate");
+        let reference = format!("refs/heads/{}", workspace.branch().as_str());
+        let vcs = vcs.with_runner(std::sync::Arc::new(ImportFailureRunner::new(
+            reference.clone(),
+        )));
+
+        let error = vcs
+            .advance(&workspace, &Revision::new(candidate.clone()), &expected)
+            .expect_err("import failure");
+        assert!(error.to_string().contains("retry"));
+        assert_eq!(
+            vcs.tip(&workspace).expect("Git publish landed"),
+            Revision::new(candidate.clone())
+        );
+        vcs.ensure_refs(&workspace).expect("reconcile import");
+        let bookmark = super::ops::commit_id(
+            &runner(),
+            &vcs.root,
+            &format!("bookmarks({})", workspace.branch().as_str()),
+        )
+        .expect("recovered bookmark");
+        assert_eq!(bookmark, candidate);
+    }
+
+    #[test]
+    fn reopen_reconciles_and_retries_a_partial_publish() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let expected = vcs.tip(&workspace).expect("expected");
+        let candidate = root_commit(&root, expected.as_str(), "candidate");
+        let reference = format!("refs/heads/{}", workspace.branch().as_str());
+        git(&root, &["update-ref", &reference, &candidate]);
+
+        let reopened = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("reopen");
+        let bookmark = super::ops::commit_id(
+            &runner(),
+            &root,
+            &format!("bookmarks({})", workspace.branch().as_str()),
+        )
+        .expect("reconciled bookmark");
+        assert_eq!(bookmark, candidate);
+        reopened
+            .advance(&workspace, &Revision::new(candidate.clone()), &expected)
+            .expect("an already landed publish is idempotent");
+        assert_eq!(
+            reopened.tip(&workspace).expect("shared"),
+            Revision::new(candidate)
+        );
     }
 
     #[test]
