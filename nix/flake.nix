@@ -214,6 +214,18 @@
               buildInputs = [
                 dbus
                 openssl
+                # GUI evaluation inputs (adrs/2026-11-30-rust-ui-framework-eval).
+                pkgs.wayland
+                pkgs.wayland-protocols
+                pkgs.libxkbcommon
+                pkgs.vulkan-loader
+                pkgs.mesa
+                pkgs.libxcb
+                pkgs.xorg.libX11
+                pkgs.xorg.libXcursor
+                pkgs.xorg.libXi
+                pkgs.xorg.libXrandr
+                pkgs.grim
               ];
               shellHook =
                 let
@@ -226,6 +238,11 @@
                       pkgs.lib.makeLibraryPath [
                         dbus
                         openssl
+                        # GUI evaluation: winit and wgpu load these at runtime.
+                        pkgs.libxkbcommon
+                        pkgs.wayland
+                        pkgs.vulkan-loader
+                        pkgs.mesa
                       ]
                     )
                   );
@@ -257,9 +274,7 @@
               let
                 qualifiedBin = "agentkit-${bin}";
                 names = [ qualifiedBin ] ++ extraBins;
-                nameFilter = lib.concatMapStringsSep " or " (
-                  name: ".target.name == \"${name}\""
-                ) names;
+                nameFilter = lib.concatMapStringsSep " or " (name: ".target.name == \"${name}\"") names;
               in
               naersk'.buildPackage {
                 pname = qualifiedBin;
