@@ -155,10 +155,20 @@ pub fn blob(
 ) -> Result<Option<Vec<u8>>, Error> {
     let spec = format!("{tree}:{path}");
     let output = run(runner, "git", cwd, &["show", &spec])?;
-    if !output.success() {
+    if output.success() {
+        return Ok(Some(output.stdout));
+    }
+    let stderr = output.stderr_text();
+    let missing = stderr.contains("does not exist in")
+        || stderr.contains("exists on disk, but not in")
+        || stderr.contains("not found in");
+    if missing {
         return Ok(None);
     }
-    Ok(Some(output.stdout))
+    Err(Error::Backend {
+        operation: format!("read {spec}"),
+        message: stderr.trim().to_string(),
+    })
 }
 
 /// The trees of the first parent, the second parent and their merge base.
@@ -180,17 +190,31 @@ pub fn conflict_sides(
         cwd,
         &["rev-parse", &format!("{revision}^2^{{tree}}")],
     )?;
-    let base = git(
+    let merged_base = run(
         runner,
+        "git",
         cwd,
         &[
             "merge-base",
             &format!("{revision}^1"),
             &format!("{revision}^2"),
         ],
-    )
-    .ok()
-    .and_then(|commit| git(runner, cwd, &["rev-parse", &format!("{commit}^{{tree}}")]).ok());
+    )?;
+    let base = if merged_base.success() {
+        let commit = text(&merged_base);
+        Some(git(
+            runner,
+            cwd,
+            &["rev-parse", &format!("{commit}^{{tree}}")],
+        )?)
+    } else if merged_base.status == 1 && merged_base.stderr_text().trim().is_empty() {
+        None
+    } else {
+        return Err(Error::Backend {
+            operation: format!("find the merge base for {revision}"),
+            message: merged_base.stderr_text().trim().to_string(),
+        });
+    };
     Ok((base, ours, theirs))
 }
 

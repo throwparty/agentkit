@@ -259,9 +259,17 @@ fn unsupported(operation: &str) -> Error {
 }
 
 /// Whether `tree` in the clone holds `path`.
-fn path_has(runner: &dyn CommandRunner, root: &Path, tree: &str, path: &Path) -> bool {
-    path.to_str()
-        .is_some_and(|path| ops::blob(runner, root, tree, path).ok().flatten().is_some())
+fn path_has(
+    runner: &dyn CommandRunner,
+    root: &Path,
+    tree: &str,
+    path: &Path,
+) -> Result<bool, Error> {
+    let path = path.to_str().ok_or_else(|| Error::Backend {
+        operation: "look up a conflict base".to_string(),
+        message: "the conflicted path is not UTF-8".to_string(),
+    })?;
+    Ok(ops::blob(runner, root, tree, path)?.is_some())
 }
 
 /// Paths from a NUL-delimited `git diff --name-only -z` result.
@@ -1134,30 +1142,30 @@ impl Vcs for JjVcs {
     }
 
     fn conflicts(&self, revision: &Revision) -> Result<Vec<Conflict>, Error> {
-        let base_tree = ops::conflict_sides(self.runner(), &self.root, revision.as_str())
-            .ok()
-            .and_then(|(base, _, _)| base);
-        Ok(
-            ops::conflicts(self.runner(), &self.root, revision.as_str())?
-                .into_iter()
-                .map(|(path, sides)| {
-                    let hunks =
-                        ops::conflict_regions(self.runner(), &self.root, revision.as_str(), &path)
-                            .unwrap_or(0);
-                    // A path the common ancestor does not hold is an add/add: it
-                    // has content sides but no base side.
-                    let base = base_tree
-                        .as_deref()
-                        .is_some_and(|tree| path_has(self.runner(), &self.root, tree, &path));
-                    Conflict {
-                        path,
-                        hunks,
-                        sides,
-                        base,
-                    }
+        let conflicts = ops::conflicts(self.runner(), &self.root, revision.as_str())?;
+        if conflicts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (base_tree, _, _) = ops::conflict_sides(self.runner(), &self.root, revision.as_str())?;
+        conflicts
+            .into_iter()
+            .map(|(path, sides)| {
+                let hunks =
+                    ops::conflict_regions(self.runner(), &self.root, revision.as_str(), &path)?;
+                // A path the common ancestor does not hold is an add/add: it
+                // has content sides but no base side.
+                let base = match base_tree.as_deref() {
+                    Some(tree) => path_has(self.runner(), &self.root, tree, &path)?,
+                    None => false,
+                };
+                Ok(Conflict {
+                    path,
+                    hunks,
+                    sides,
+                    base,
                 })
-                .collect(),
-        )
+            })
+            .collect()
     }
 
     fn report(&self, workspace: &Workspace) -> Result<Report, Error> {
@@ -1309,10 +1317,14 @@ impl Vcs for JjVcs {
     ) -> Result<ConflictSides, Error> {
         let (base, ours, theirs) =
             ops::conflict_sides(self.runner(), &self.root, revision.as_str())?;
+        let base = match base {
+            Some(tree) if path_has(self.runner(), &self.root, &tree, path)? => {
+                Some(TreeId::new(tree))
+            }
+            _ => None,
+        };
         Ok(ConflictSides {
-            base: base
-                .filter(|tree| path_has(self.runner(), &self.root, tree, path))
-                .map(TreeId::new),
+            base,
             ours: TreeId::new(ours),
             theirs: TreeId::new(theirs),
         })
@@ -1415,6 +1427,68 @@ mod tests {
         git(dir.path(), &["add", "."]);
         git(dir.path(), &["commit", "-qm", "init"]);
         dir
+    }
+
+    fn conflicted_vcs() -> (JjVcs, Revision, Revision, TempDir, TempDir) {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        vcs.prepare("demo").expect("prepare");
+
+        std::fs::write(root.join("file.txt"), numbered("base")).expect("write");
+        jj(&root, &["describe", "-m", "base"]);
+        let base = super::ops::commit_id(&runner(), &root, "@").expect("base id");
+        jj(&root, &["new", &base, "-m", "theirs"]);
+        std::fs::write(root.join("file.txt"), numbered("theirs")).expect("write");
+        let theirs = super::ops::commit_id(&runner(), &root, "@").expect("theirs id");
+        jj(&root, &["new", &base, "-m", "ours"]);
+        std::fs::write(root.join("file.txt"), numbered("ours")).expect("write");
+        let ours = super::ops::commit_id(&runner(), &root, "@").expect("ours id");
+        jj(&root, &["new", &ours, &theirs, "-m", "merge"]);
+        let merge = super::ops::commit_id(&runner(), &root, "@").expect("merge id");
+        (vcs, Revision::new(merge), Revision::new(base), host, data)
+    }
+
+    struct FailingRunner {
+        inner: SystemRunner,
+        program: String,
+        args: Vec<String>,
+        message: String,
+    }
+
+    impl FailingRunner {
+        fn new(program: &str, args: Vec<String>, message: &str) -> Self {
+            Self {
+                inner: runner(),
+                program: program.to_string(),
+                args,
+                message: message.to_string(),
+            }
+        }
+    }
+
+    impl crate::process::CommandRunner for FailingRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            env: Option<&std::collections::BTreeMap<String, String>>,
+            cwd: Option<&Path>,
+        ) -> Result<crate::process::CommandOutput, String> {
+            if program == self.program && args == self.args {
+                return Ok(crate::process::CommandOutput {
+                    status: 1,
+                    stderr: self.message.as_bytes().to_vec(),
+                    ..crate::process::CommandOutput::default()
+                });
+            }
+            crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
+        }
     }
 
     #[test]
@@ -1777,6 +1851,41 @@ mod tests {
 
         let clean = vcs.conflicts(&Revision::new(ours)).expect("clean");
         assert!(clean.is_empty(), "an unconflicted revision reports nothing");
+    }
+
+    #[test]
+    fn conflicts_propagates_side_lookup_failure() {
+        let (vcs, merge, _, _host, _data) = conflicted_vcs();
+        let args = vec![
+            "rev-parse".to_string(),
+            format!("{}^1^{{tree}}", merge.as_str()),
+        ];
+        let vcs = vcs.with_runner(std::sync::Arc::new(FailingRunner::new(
+            "git",
+            args,
+            "injected side lookup failure",
+        )));
+
+        let error = vcs.conflicts(&merge).expect_err("side failure");
+        assert!(error.to_string().contains("injected side lookup failure"));
+    }
+
+    #[test]
+    fn conflicts_propagates_base_path_lookup_failure() {
+        let (vcs, merge, base, _host, _data) = conflicted_vcs();
+        let base_tree = vcs.tree(&base).expect("base tree");
+        let args = vec![
+            "show".to_string(),
+            format!("{}:file.txt", base_tree.as_str()),
+        ];
+        let vcs = vcs.with_runner(std::sync::Arc::new(FailingRunner::new(
+            "git",
+            args,
+            "injected base path failure",
+        )));
+
+        let error = vcs.conflicts(&merge).expect_err("base path failure");
+        assert!(error.to_string().contains("injected base path failure"));
     }
 
     #[test]
