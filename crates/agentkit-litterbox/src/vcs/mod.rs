@@ -6,6 +6,7 @@
 //! [`crate::vcs::jj`].
 
 mod capabilities;
+mod config;
 mod conflict;
 mod contract;
 mod error;

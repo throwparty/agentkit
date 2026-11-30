@@ -181,27 +181,31 @@ impl JjVcs {
             &self.root,
             &["config", "path", "--repo"],
         )?);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(Error::Io)?;
-        }
-        let temporary = path.with_file_name("config.toml.next");
-        std::fs::write(&temporary, self.config.as_deref().unwrap_or("")).map_err(Error::Io)?;
-        let text = temporary.to_str().ok_or_else(|| Error::Backend {
-            operation: "apply vcs.jj config".to_string(),
-            message: "the config path is not UTF-8".to_string(),
-        })?;
-        ops::jj(
-            self.runner(),
-            &self.root,
-            &[
-                "--ignore-working-copy",
-                "--config-file",
-                text,
-                "config",
-                "list",
-            ],
+        super::config::replace_locked::<Error>(
+            &path.with_extension("litterbox.config.lock"),
+            &path,
+            self.config.as_deref().unwrap_or(""),
+            super::config::ReplacePolicy::Always,
+            |temporary| {
+                let text = temporary.to_str().ok_or_else(|| Error::Backend {
+                    operation: "apply vcs.jj config".to_string(),
+                    message: "the config path is not UTF-8".to_string(),
+                })?;
+                ops::jj(
+                    self.runner(),
+                    &self.root,
+                    &[
+                        "--ignore-working-copy",
+                        "--config-file",
+                        text,
+                        "config",
+                        "list",
+                    ],
+                )?;
+                Ok(())
+            },
+            |_| Ok(()),
         )?;
-        std::fs::rename(&temporary, &path).map_err(Error::Io)?;
         Ok(())
     }
 
