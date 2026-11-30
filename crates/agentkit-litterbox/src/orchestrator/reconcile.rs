@@ -636,7 +636,9 @@ impl<'a> Reconciler<'a> {
             .upload(&self.stored.sandbox, staging.path(), &incoming)
             .await?;
 
-        let command = replacement_command(&path, &incoming, &deleted, &symlinks);
+        let entries = tree_entries(staging.path())
+            .map_err(|error| Error::failed(format!("could not read staged entries: {error}")))?;
+        let command = replacement_command(&path, &incoming, &deleted, &entries, &symlinks);
         let execution = self
             .selected
             .core()
@@ -715,12 +717,40 @@ impl<'a> Reconciler<'a> {
     }
 }
 
+/// List directories before their contents. Each entry says whether the target
+/// path must be a directory when the script resolves file/type collisions.
+fn tree_entries(root: &Path) -> std::io::Result<Vec<(bool, PathBuf)>> {
+    fn walk(root: &Path, current: &Path, found: &mut Vec<(bool, PathBuf)>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(current)? {
+            let entry = entry?;
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(root)
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|_| path.clone());
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if metadata.is_dir() && !metadata.file_type().is_symlink() {
+                found.push((true, relative));
+                walk(root, &path, found)?;
+            } else {
+                found.push((false, relative));
+            }
+        }
+        Ok(())
+    }
+
+    let mut found = Vec::new();
+    walk(root, root, &mut found)?;
+    Ok(found)
+}
+
 /// Build one positional-argument replacement script. Paths and link targets
 /// never become shell source.
 fn replacement_command(
     root: &str,
     incoming: &str,
     deleted: &[PathBuf],
+    entries: &[(bool, PathBuf)],
     symlinks: &[(PathBuf, PathBuf)],
 ) -> Vec<String> {
     const SCRIPT: &str = r#"
@@ -728,8 +758,9 @@ set -eu
 root=$1
 incoming=$2
 deleted_count=$3
-link_count=$4
-shift 4
+entry_count=$4
+link_count=$5
+shift 5
 mkdir -p -- "$incoming"
 i=0
 while [ "$i" -lt "$deleted_count" ]; do
@@ -741,6 +772,22 @@ while [ "$i" -lt "$deleted_count" ]; do
         rmdir -- "$root/$parent" 2>/dev/null || true
         parent=$(dirname -- "$parent")
     done
+    i=$((i + 1))
+done
+i=0
+while [ "$i" -lt "$entry_count" ]; do
+    kind=$1
+    relative=$2
+    shift 2
+    if [ "$kind" = "directory" ]; then
+        if [ -L "$root/$relative" ] || [ -f "$root/$relative" ]; then
+            rm -rf -- "$root/$relative"
+        fi
+        mkdir -p -- "$root/$relative"
+    else
+        rm -rf -- "$root/$relative"
+        mkdir -p -- "$(dirname -- "$root/$relative")"
+    fi
     i=$((i + 1))
 done
 cp -a -- "$incoming/." "$root/"
@@ -768,9 +815,14 @@ done
         root.to_string(),
         incoming.to_string(),
         deleted.len().to_string(),
+        entries.len().to_string(),
         symlinks.len().to_string(),
     ];
     for relative in deleted {
+        command.push(relative.to_string_lossy().into_owned());
+    }
+    for (directory, relative) in entries {
+        command.push(if *directory { "directory" } else { "file" }.to_string());
         command.push(relative.to_string_lossy().into_owned());
     }
     for (relative, target) in symlinks {
@@ -911,6 +963,7 @@ mod tests {
             "/work space",
             "/work space/.litterbox-incoming-1",
             std::slice::from_ref(&deleted),
+            &[],
             &[(link.clone(), target.clone())],
         );
 
@@ -918,13 +971,93 @@ mod tests {
         assert!(!command[2].contains("$(touch"));
         assert_eq!(command[3], "litterbox-replace");
         assert_eq!(
-            &command[4..8],
-            ["/work space", "/work space/.litterbox-incoming-1", "1", "1"]
+            &command[4..9],
+            [
+                "/work space",
+                "/work space/.litterbox-incoming-1",
+                "1",
+                "0",
+                "1"
+            ]
         );
         assert_eq!(
-            &command[8..],
+            &command[9..],
             ["dir/a; rm -rf /", "link", "$(touch /tmp/injected)"]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_handles_file_symlink_and_directory_type_changes() {
+        let temp = tempfile::TempDir::new().expect("workspace");
+        let root = temp.path();
+        let incoming = root.join(".litterbox-incoming-test");
+        std::fs::create_dir_all(incoming.join("directory")).expect("staged directory");
+        std::fs::create_dir_all(root.join("nested")).expect("nested");
+        std::fs::write(root.join("obsolete.txt"), "obsolete").expect("obsolete");
+        std::fs::write(root.join("ignored.txt"), "ignored").expect("ignored");
+        std::fs::write(root.join("file-to-link"), "regular").expect("regular");
+        std::fs::write(root.join("retarget"), "old").expect("retarget file");
+        std::fs::write(root.join("directory"), "not a directory").expect("file collision");
+        std::fs::write(incoming.join("link-to-file"), "new regular").expect("new regular");
+        std::fs::write(incoming.join("directory/child.txt"), "child").expect("child");
+        let outside = tempfile::NamedTempFile::new().expect("outside");
+        std::fs::write(outside.path(), "outside").expect("outside content");
+        std::os::unix::fs::symlink(outside.path(), root.join("link-to-file")).expect("old link");
+        std::os::unix::fs::symlink("old-target", root.join("retarget-link"))
+            .expect("retarget link");
+        std::os::unix::fs::symlink("new-target", incoming.join("file-to-link"))
+            .expect("staged file to link");
+        std::os::unix::fs::symlink("new-target", incoming.join("retarget-link"))
+            .expect("staged retarget");
+
+        let symlinks = take_symlinks(&incoming).expect("take links");
+        assert_eq!(symlinks.len(), 2);
+        assert!(!incoming.join("file-to-link").exists());
+        let entries = tree_entries(&incoming).expect("entries");
+        let command = replacement_command(
+            root.to_str().expect("root utf8"),
+            incoming.to_str().expect("incoming utf8"),
+            &[PathBuf::from("obsolete.txt")],
+            &entries,
+            &symlinks,
+        );
+        let output = std::process::Command::new(&command[0])
+            .args(&command[1..])
+            .output()
+            .expect("replacement script");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        assert!(!root.join("obsolete.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("ignored.txt")).expect("ignored"),
+            "ignored"
+        );
+        assert_eq!(
+            std::fs::read_link(root.join("file-to-link")).expect("file to link"),
+            PathBuf::from("new-target")
+        );
+        assert_eq!(
+            std::fs::read_link(root.join("retarget-link")).expect("retarget"),
+            PathBuf::from("new-target")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("link-to-file")).expect("link to file"),
+            "new regular"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.path()).expect("outside unchanged"),
+            "outside"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("directory/child.txt")).expect("directory child"),
+            "child"
+        );
+        assert!(!incoming.exists());
     }
 
     #[tokio::test]
