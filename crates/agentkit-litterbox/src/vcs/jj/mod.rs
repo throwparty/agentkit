@@ -60,13 +60,10 @@ impl JjVcs {
             config,
             runner,
         };
-        // The config path and its candidate file are shared between processes.
-        // `prepare` already runs under this lock; take it here too so two CLI
-        // opens cannot overwrite or rename each other's candidate.
+        vcs.apply_config()
+            .map_err(|error| SandboxError::Config(error.to_string()))?;
         let guard = vcs
             .lock()
-            .map_err(|error| SandboxError::Config(error.to_string()))?;
-        vcs.apply_config()
             .map_err(|error| SandboxError::Config(error.to_string()))?;
         vcs.sync_bookmarks()
             .map_err(|error| SandboxError::Config(error.to_string()))?;
@@ -167,11 +164,10 @@ impl JjVcs {
 
     /// Apply the per-repo config string the clone includes.
     ///
-    /// The caller holds the clone lock. jj keeps a repository's config under
-    /// the user's config directory, keyed by the repository id, so `jj config
-    /// path --repo` is the only stable way to find it. The file is replaced
-    /// rather than appended, so a changed or removed string clears the
-    /// previous settings.
+    /// jj keeps a repository's config under the user's config directory, keyed
+    /// by repository id. Unchanged bytes return without the config lock or a
+    /// validation subprocess. Changed or removed settings are replaced under
+    /// the shared config lock.
     fn apply_config(&self) -> Result<(), Error> {
         if !self.root.join(".jj").is_dir() {
             return Ok(());
@@ -181,11 +177,15 @@ impl JjVcs {
             &self.root,
             &["config", "path", "--repo"],
         )?);
+        let desired = self.config.as_deref().unwrap_or("");
+        if std::fs::read(&path).is_ok_and(|current| current == desired.as_bytes()) {
+            return Ok(());
+        }
         super::config::replace_locked::<Error>(
             &path.with_extension("litterbox.config.lock"),
             &path,
-            self.config.as_deref().unwrap_or(""),
-            super::config::ReplacePolicy::Always,
+            desired,
+            super::config::ReplacePolicy::IfChanged,
             |temporary| {
                 let text = temporary.to_str().ok_or_else(|| Error::Backend {
                     operation: "apply vcs.jj config".to_string(),
@@ -1678,6 +1678,95 @@ mod tests {
             }
             crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
         }
+    }
+
+    struct CountingRunner {
+        inner: SystemRunner,
+        validations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl CountingRunner {
+        fn new(validations: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+            Self {
+                inner: runner(),
+                validations,
+            }
+        }
+    }
+
+    impl crate::process::CommandRunner for CountingRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            env: Option<&std::collections::BTreeMap<String, String>>,
+            cwd: Option<&Path>,
+        ) -> Result<crate::process::CommandOutput, String> {
+            if program == "jj" && args.windows(2).any(|args| args == ["config", "list"]) {
+                self.validations
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
+        }
+    }
+
+    #[test]
+    fn unchanged_config_open_skips_candidate_validation() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf())
+            .expect("backend")
+            .with_config(Some("[ui]\ncolor = \"never\"\n".to_string()));
+        vcs.prepare("demo").expect("prepare");
+        let validations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let vcs = vcs.with_runner(std::sync::Arc::new(CountingRunner::new(
+            std::sync::Arc::clone(&validations),
+        )));
+
+        vcs.apply_config().expect("unchanged config");
+        assert_eq!(validations.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let vcs = vcs.with_config(Some("[ui]\ncolor = \"always\"\n".to_string()));
+        vcs.apply_config().expect("changed config");
+        assert_eq!(validations.load(std::sync::atomic::Ordering::SeqCst), 1);
+        vcs.apply_config().expect("unchanged replacement");
+        assert_eq!(validations.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let vcs = vcs.with_config(None);
+        vcs.apply_config().expect("clear config");
+        assert_eq!(validations.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let path = super::ops::jj(&runner(), &vcs.root, &["config", "path", "--repo"])
+            .expect("config path");
+        assert_eq!(std::fs::read_to_string(path).expect("overlay"), "");
+    }
+
+    #[test]
+    fn concurrent_config_opens_validate_one_replacement() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        vcs.prepare("demo").expect("prepare");
+        let validations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first = JjVcs::open_at(root.clone(), host.path().to_path_buf())
+            .expect("first")
+            .with_config(Some("[ui]\ncolor = \"always\"\n".to_string()))
+            .with_runner(std::sync::Arc::new(CountingRunner::new(
+                std::sync::Arc::clone(&validations),
+            )));
+        let second = JjVcs::open_at(root, host.path().to_path_buf())
+            .expect("second")
+            .with_config(Some("[ui]\ncolor = \"always\"\n".to_string()))
+            .with_runner(std::sync::Arc::new(CountingRunner::new(
+                std::sync::Arc::clone(&validations),
+            )));
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| first.apply_config().expect("first config"));
+            scope.spawn(|| second.apply_config().expect("second config"));
+        });
+        assert_eq!(validations.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
