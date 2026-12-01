@@ -274,6 +274,88 @@ fn a_clean_merge_is_staged_and_finished_with_both_parents() {
     assert!(!dir.path().join("sandbox.txt").exists());
 }
 
+fn staged_for_parent_checks() -> (
+    TempDir,
+    TempDir,
+    GitVcs,
+    crate::vcs::Workspace,
+    crate::vcs::Staged,
+) {
+    let (dir, root, vcs, workspace) = cleanly_diverged();
+    let staged = vcs.stage(&workspace).expect("stage");
+    (dir, root, vcs, workspace, staged)
+}
+
+fn remove_merge_head(path: &Path) {
+    let merge_head = git_output(path, &["rev-parse", "--git-path", "MERGE_HEAD"]);
+    let merge_head = if Path::new(&merge_head).is_absolute() {
+        std::path::PathBuf::from(merge_head)
+    } else {
+        path.join(merge_head)
+    };
+    let _ = fs::remove_file(merge_head);
+}
+
+fn commit_with_parents(path: &Path, first: &str, second: &str) {
+    let tree = git_output(path, &["write-tree"]);
+    let commit = git_output(
+        path,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            first,
+            "-p",
+            second,
+            "-m",
+            "incorrect parents",
+        ],
+    );
+    git(path, &["reset", "--hard", &commit]);
+    remove_merge_head(path);
+    assert_eq!(git_output(path, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn finish_refuses_a_clean_worktree_with_an_unfinished_merge() {
+    let (_dir, _root, vcs, workspace, staged) = staged_for_parent_checks();
+    let before = vcs.tip(&workspace).expect("tip");
+    git(&staged.path, &["read-tree", "-u", "--reset", "HEAD"]);
+    assert_eq!(git_output(&staged.path, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git_output(&staged.path, &["rev-parse", "--verify", "MERGE_HEAD"]),
+        vcs.sandbox_tip(&workspace).expect("sandbox").as_str()
+    );
+
+    let error = vcs.finish(&workspace).expect_err("unfinished merge");
+    assert!(error.to_string().contains("unfinished merge"), "{error}");
+    assert_eq!(vcs.tip(&workspace).expect("unchanged"), before);
+}
+
+#[test]
+fn finish_refuses_an_incorrect_first_parent() {
+    let (_dir, _root, vcs, workspace, staged) = staged_for_parent_checks();
+    let before = vcs.tip(&workspace).expect("tip");
+    let sandbox = vcs.sandbox_tip(&workspace).expect("sandbox");
+    commit_with_parents(&staged.path, sandbox.as_str(), staged.branch.as_str());
+
+    let error = vcs.finish(&workspace).expect_err("first parent");
+    assert!(error.to_string().contains("first parent"), "{error}");
+    assert_eq!(vcs.tip(&workspace).expect("unchanged"), before);
+}
+
+#[test]
+fn finish_refuses_an_incorrect_second_parent() {
+    let (_dir, _root, vcs, workspace, staged) = staged_for_parent_checks();
+    let before = vcs.tip(&workspace).expect("tip");
+    let base = vcs.synced(&workspace).expect("synced");
+    commit_with_parents(&staged.path, staged.branch.as_str(), base.as_str());
+
+    let error = vcs.finish(&workspace).expect_err("second parent");
+    assert!(error.to_string().contains("second parent"), "{error}");
+    assert_eq!(vcs.tip(&workspace).expect("unchanged"), before);
+}
+
 #[test]
 fn finish_lands_the_merge_and_removes_the_worktree() {
     let (dir, _root, vcs, workspace) = diverged();
