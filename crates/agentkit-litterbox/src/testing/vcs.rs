@@ -57,7 +57,9 @@ pub enum Failure {
 struct State {
     prepared: Vec<String>,
     materialised: Vec<(String, String)>,
+    materialised_trees: Vec<(String, String)>,
     snapshots: Vec<(String, String)>,
+    snapshot_paths: Vec<String>,
     deleted_paths: std::collections::BTreeMap<(String, String), Vec<PathBuf>>,
     changed_paths: std::collections::BTreeMap<(String, String), Vec<PathBuf>>,
     deleted_calls: Vec<(String, String)>,
@@ -363,6 +365,16 @@ impl TestVcs {
         self.state().materialised.clone()
     }
 
+    /// The `(tree, destination)` pairs passed to `materialise_tree`.
+    pub fn materialised_trees(&self) -> Vec<(String, String)> {
+        self.state().materialised_trees.clone()
+    }
+
+    /// The staging paths passed to `snapshot`.
+    pub fn snapshot_paths(&self) -> Vec<String> {
+        self.state().snapshot_paths.clone()
+    }
+
     /// The `(branch, message)` pairs passed to `snapshot`.
     pub fn snapshots(&self) -> Vec<(String, String)> {
         self.state().snapshots.clone()
@@ -562,6 +574,20 @@ impl Vcs for TestVcs {
         self.take_fault(&mut state, Operation::Materialise, FaultPoint::After)
     }
 
+    fn materialise_tree(
+        &self,
+        _workspace: &Workspace,
+        tree: &TreeId,
+        into: &Path,
+    ) -> Result<(), Error> {
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::Before)?;
+        state
+            .materialised_trees
+            .push((tree.as_str().to_string(), into.display().to_string()));
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::After)
+    }
+
     fn snapshot_filter(
         &self,
         _workspace: &Workspace,
@@ -577,7 +603,7 @@ impl Vcs for TestVcs {
     fn snapshot(
         &self,
         workspace: &Workspace,
-        _staging: &Path,
+        staging: &Path,
         message: &str,
     ) -> Result<Revision, Error> {
         self.calls.record(format!("snapshot:{message}"));
@@ -586,6 +612,7 @@ impl Vcs for TestVcs {
         state
             .snapshots
             .push((workspace.branch().as_str().to_string(), message.to_string()));
+        state.snapshot_paths.push(staging.display().to_string());
         if state.snapshot_fails {
             return Err(Error::Backend {
                 operation: "snapshot".to_string(),
