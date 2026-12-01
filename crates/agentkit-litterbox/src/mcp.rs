@@ -2121,6 +2121,69 @@ mod tests {
     }
 
     #[test]
+    fn workspace_blocks_map_every_source_state() {
+        fn status(
+            state: &str,
+            reason: Option<&str>,
+            next: Option<&str>,
+            resolution: bool,
+            sandbox: Option<&str>,
+        ) -> crate::orchestrator::outcome::SourceStatus {
+            crate::orchestrator::outcome::SourceStatus {
+                synced: "synced".to_string(),
+                branch: "branch".to_string(),
+                sandbox: sandbox.map(str::to_string),
+                ours: resolution.then(|| "ours".to_string()),
+                state: state.to_string(),
+                reason: reason.map(str::to_string),
+                next: next.map(str::to_string),
+                resolution,
+                conflicts: vec![crate::orchestrator::outcome::ConflictView {
+                    path: "file.txt".to_string(),
+                    hunks: 3,
+                    sides: 2,
+                    base: false,
+                }],
+            }
+        }
+
+        let clean = WorkspaceBlock::from_status(status("clean", None, None, false, Some("tip")));
+        assert_eq!(clean.state, "clean");
+        assert!(clean.reason.is_none());
+        assert!(clean.next.is_none());
+        assert!(clean.resolution.is_none());
+
+        let diverged = WorkspaceBlock::from_status(status(
+            "diverged",
+            Some("shared branch moved"),
+            Some("run reconcile"),
+            false,
+            Some("tip"),
+        ));
+        assert_eq!(diverged.state, "diverged");
+        assert_eq!(diverged.reason.as_deref(), Some("shared branch moved"));
+        assert_eq!(diverged.next.as_deref(), Some("run reconcile"));
+        assert_eq!(diverged.conflicts[0].hunks, 3);
+        assert!(!diverged.conflicts[0].base);
+
+        let resolving = WorkspaceBlock::from_status(status(
+            "resolving",
+            Some("open resolution"),
+            Some("finish or abandon"),
+            true,
+            None,
+        ));
+        assert_eq!(resolving.state, "resolving");
+        assert!(resolving.sandbox.is_none());
+        let resolution = resolving.resolution.as_ref().expect("resolution view");
+        assert_eq!(resolution.synced, "synced");
+        assert_eq!(resolution.conflicts[0].sides, 2);
+        assert!(resolution.next.contains("finish or abandon"));
+        let json = serde_json::to_value(&resolving).expect("serialise");
+        assert!(json.get("sandbox").is_none(), "{json}");
+    }
+
+    #[test]
     fn a_command_payload_keeps_the_output_when_recording_fails() {
         let result = Execution {
             exit_code: 3,
