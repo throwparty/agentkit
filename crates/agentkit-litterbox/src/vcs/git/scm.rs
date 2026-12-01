@@ -1256,7 +1256,23 @@ impl GitVcs {
             }
         }
 
-        operation(&guard.repo)
+        let mut searched = vec![guard.repo.path().display().to_string()];
+        if let Some(path) = &guard.host_repo_path {
+            searched.push(path.display().to_string());
+        }
+        if let Some(slug) = &self.store_slug {
+            searched.push(
+                crate::vcs::git::VcsStore::resolve_path(slug)
+                    .display()
+                    .to_string(),
+            );
+        }
+        Err(SandboxError::Vcs {
+            message: format!(
+                "the required Git object was not found; searched {}",
+                searched.join(", ")
+            ),
+        })
     }
 }
 
@@ -1712,6 +1728,32 @@ mod tests {
         let clean =
             crate::vcs::git::reconcile::marker_conflicts(repo.path(), "HEAD^", None).expect("scan");
         assert!(clean.is_empty(), "{clean:?}");
+    }
+
+    #[test]
+    fn a_missing_git_object_lists_every_searched_repository() {
+        let (tempdir, _repo) = init_repo();
+        let vcs = GitVcs::open_with_mode_and_prefix(
+            tempdir.path(),
+            ScmMode::Direct,
+            None,
+            Some(tempdir.path().to_path_buf()),
+        )
+        .expect("vcs")
+        .set_store_slug("missing-store".to_string());
+        let guard = vcs.lock().expect("lock");
+
+        let error = vcs
+            .with_repo_containing(&guard, |_| false, |_| Ok::<(), SandboxError>(()))
+            .expect_err("no repository contains the object");
+        let message = error.to_string();
+        assert!(message.contains("not found"), "{message}");
+        assert!(
+            message.contains(&tempdir.path().display().to_string()),
+            "{message}"
+        );
+        let store = crate::vcs::git::VcsStore::resolve_path("missing-store");
+        assert!(message.contains(&store.display().to_string()), "{message}");
     }
 
     #[test]
