@@ -1097,6 +1097,68 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn snapshot_retries_once_after_an_external_push() {
+        let records = tempfile::TempDir::new().expect("records");
+        let backend = Arc::new(crate::testing::TestBackend::new());
+        let selected = crate::sandbox::selected::Selected::new("test", backend);
+        let test_vcs = Arc::new(
+            crate::testing::TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("sandbox")
+                .with_observed_tree("dirty-tree")
+                .racing_snapshots("external", 1),
+        );
+        let vcs: Arc<dyn Vcs> = test_vcs.clone();
+        let stored = record();
+        let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+
+        let reconciled = reconciler
+            .snapshot("message")
+            .await
+            .expect("the second attempt succeeds");
+
+        assert_eq!(test_vcs.snapshots().len(), 2);
+        assert_eq!(test_vcs.advanced(), vec!["snapshot"]);
+        assert_eq!(reconciled.state.merge, Merge::None);
+        assert_eq!(test_vcs.synced_set(), vec!["external-1", "snapshot"]);
+        let loaded = metadata_store::load_sandbox_at(records.path(), "demo")
+            .expect("load")
+            .expect("record");
+        let metadata_store::LoadedSandbox::Current(stored) = loaded else {
+            panic!("current");
+        };
+        assert!(stored.merge.is_none());
+    }
+
+    #[tokio::test]
+    async fn snapshot_race_retries_are_bounded() {
+        let records = tempfile::TempDir::new().expect("records");
+        let backend = Arc::new(crate::testing::TestBackend::new());
+        let selected = crate::sandbox::selected::Selected::new("test", backend);
+        let test_vcs = Arc::new(
+            crate::testing::TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("sandbox")
+                .with_observed_tree("dirty-tree")
+                .racing_snapshots("external", super::MAX_ATTEMPTS),
+        );
+        let vcs: Arc<dyn Vcs> = test_vcs.clone();
+        let stored = record();
+        let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+
+        let error = reconciler
+            .snapshot("message")
+            .await
+            .expect_err("every attempt races");
+
+        assert!(error.to_string().contains("try again"), "{error}");
+        assert_eq!(test_vcs.snapshots().len(), super::MAX_ATTEMPTS);
+        assert!(test_vcs.advanced().is_empty());
+    }
+
     #[test]
     fn replacement_arguments_keep_paths_out_of_shell_source() {
         let deleted = PathBuf::from("dir/a; rm -rf /");

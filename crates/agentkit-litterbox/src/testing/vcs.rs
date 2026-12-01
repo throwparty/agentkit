@@ -84,6 +84,7 @@ struct State {
     sandbox_set: Vec<String>,
     failure: Failure,
     snapshot_fails: bool,
+    snapshot_races: Vec<String>,
     sides: Option<ConflictSides>,
     faults: Vec<(Operation, FaultPoint)>,
 
@@ -163,6 +164,14 @@ impl TestVcs {
     /// successful half.
     pub fn failing_snapshot(mut self) -> Self {
         self.state_mut().snapshot_fails = true;
+        self
+    }
+
+    /// Move the shared ref to a fresh external revision after each snapshot.
+    pub fn racing_snapshots(mut self, prefix: &str, count: usize) -> Self {
+        self.state_mut().snapshot_races = (1..=count)
+            .map(|index| format!("{prefix}-{index}"))
+            .collect();
         self
     }
 
@@ -621,6 +630,9 @@ impl Vcs for TestVcs {
         }
         state.sandbox_tip = "snapshot".to_string();
         state.working_copy = Some("snapshot".to_string());
+        if let Some(external) = state.snapshot_races.pop() {
+            state.tip = external;
+        }
         self.take_fault(&mut state, Operation::Snapshot, FaultPoint::After)?;
         Ok(Revision::new("snapshot"))
     }
