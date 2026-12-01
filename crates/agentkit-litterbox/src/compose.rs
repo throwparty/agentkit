@@ -260,6 +260,8 @@ mod tests {
     use crate::sandbox::selected::Selected;
     use crate::testing::TestBackend;
     use crate::vcs::git::{GitVcs, VcsStore};
+    use crate::vcs::jj::JjVcs;
+    use crate::vcs::{Vcs, Workspace};
 
     #[test]
     fn git_settings_read_the_binding_from_the_section() {
@@ -345,6 +347,20 @@ mod tests {
         assert!(status.success(), "git {args:?}");
     }
 
+    fn jj(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("jj")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("jj runs");
+        assert!(
+            output.status.success(),
+            "jj {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
     fn repository() -> TempDir {
         let dir = TempDir::new().expect("tempdir");
         git(dir.path(), &["init", "-q"]);
@@ -404,6 +420,98 @@ mod tests {
         assert!(
             !branch_exists(dir.path(), "litterbox/demo"),
             "the branch is removed"
+        );
+    }
+
+    #[tokio::test]
+    async fn jj_orchestrator_snapshots_restores_and_adopts_history() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+        let host = repository();
+        let data = TempDir::new().expect("clone data");
+        let root = data.path().join("clone");
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("vcs"));
+        let sandboxes = Sandboxes::for_test(
+            Config {
+                project: ProjectConfig {
+                    slug: Some("project".to_string()),
+                    backends: Some(vec!["test".to_string()]),
+                },
+                ..Config::default()
+            },
+            vcs.clone(),
+            false,
+            "project".to_string(),
+            records.path().to_path_buf(),
+            selected(backend.clone()),
+        );
+        let workspace = Workspace::from_branch("litterbox/demo");
+        sandboxes.create("demo").await.expect("create");
+        let sandbox_path = sandboxes.workspace("demo").await.expect("workspace");
+
+        let first = TempDir::new().expect("first");
+        std::fs::write(first.path().join("file.txt"), "first\n").expect("first content");
+        sandboxes
+            .upload("demo", first.path(), &sandbox_path)
+            .await
+            .expect("first snapshot");
+        let first_revision = vcs.tip(&workspace).expect("first tip");
+        assert_eq!(
+            vcs.sandbox_tip(&workspace).expect("sandbox"),
+            first_revision
+        );
+        assert_eq!(vcs.synced(&workspace).expect("synced"), first_revision);
+        sandboxes
+            .snapshot("demo", "unchanged")
+            .await
+            .expect("unchanged snapshot");
+        assert_eq!(vcs.tip(&workspace).expect("unchanged tip"), first_revision);
+
+        let second = TempDir::new().expect("second");
+        std::fs::write(second.path().join("file.txt"), "second\n").expect("second content");
+        sandboxes
+            .upload("demo", second.path(), &sandbox_path)
+            .await
+            .expect("second snapshot");
+        let restored = sandboxes
+            .restore("demo", "2", crate::orchestrator::RestoreFlags::default())
+            .await
+            .expect("restore first snapshot");
+        let restored_revision = vcs.tip(&workspace).expect("restored tip");
+        assert_eq!(restored.target, first_revision.as_str());
+        assert_eq!(restored.revision, restored_revision.as_str());
+        let materialised = TempDir::new().expect("materialised");
+        vcs.materialise(&workspace, &restored_revision, materialised.path())
+            .expect("restored content");
+        assert_eq!(
+            std::fs::read_to_string(materialised.path().join("file.txt")).expect("content"),
+            "first\n"
+        );
+
+        sandboxes
+            .upload("demo", first.path(), &sandbox_path)
+            .await
+            .expect("synchronise the restored workspace");
+        let adoption_base = vcs.tip(&workspace).expect("adoption base");
+        jj(&root, &["new", adoption_base.as_str(), "-m", "rewritten"]);
+        let rewritten = jj(&root, &["log", "--no-graph", "-r", "@", "-T", "commit_id"]);
+        vcs.set_tip(&workspace, &crate::vcs::Revision::new(rewritten.clone()))
+            .expect("rewritten shared tip");
+        sandboxes
+            .exec("demo", &["true".to_string()])
+            .await
+            .expect("adopt rewritten history");
+        assert_eq!(
+            vcs.sandbox_tip(&workspace).expect("adopted sandbox"),
+            crate::vcs::Revision::new(rewritten.clone())
+        );
+        assert_eq!(
+            vcs.synced(&workspace).expect("adopted synced"),
+            crate::vcs::Revision::new(rewritten)
         );
     }
 
