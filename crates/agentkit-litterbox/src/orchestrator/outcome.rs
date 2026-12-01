@@ -123,6 +123,11 @@ impl WorkspaceBlock {
     /// Operation-specific resolution and adoption details are attached by the
     /// operation that observed them.
     pub fn from_status(status: SourceStatus) -> Self {
+        let resolution = status.resolution.then(|| ResolutionView {
+            synced: status.synced.clone(),
+            conflicts: status.conflicts.clone(),
+            next: "resolve the conflicts in the workspace, then finish or abandon".to_string(),
+        });
         Self {
             state: status.state,
             reason: status.reason,
@@ -131,7 +136,7 @@ impl WorkspaceBlock {
             sandbox: status.sandbox,
             conflicts: status.conflicts,
             next: status.next,
-            resolution: None,
+            resolution,
             dropped: None,
         }
     }
@@ -437,7 +442,7 @@ mod tests {
 
         assert!(json.get("sandbox").is_none(), "{json}");
         assert_ne!(json["sandbox"], "");
-        assert!(block.resolution.is_none());
+        assert!(block.resolution.is_some());
         assert!(block.dropped.is_none());
     }
 
