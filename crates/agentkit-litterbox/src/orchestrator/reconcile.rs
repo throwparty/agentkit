@@ -48,6 +48,7 @@ struct Observation {
 }
 
 /// One reconciliation attempt that lost a race and can be planned again.
+#[derive(Debug)]
 struct Raced;
 
 /// The adapter between the orchestrator and the plan.
@@ -951,6 +952,148 @@ mod tests {
             merge: None,
             resolution: None,
             restore: None,
+        }
+    }
+
+    fn observation(synced: &str, branch: &str, sandbox: &str, tree: &str) -> Observation {
+        Observation {
+            synced: Revision::new(synced),
+            branch: Revision::new(branch),
+            sandbox: Revision::new(sandbox),
+            workspace_tree: TreeId::new(tree),
+            source: None,
+            block: WorkspaceBlock::from_status(SourceStatus {
+                synced: synced.to_string(),
+                branch: branch.to_string(),
+                sandbox: Some(sandbox.to_string()),
+                ours: None,
+                state: "clean".to_string(),
+                reason: None,
+                next: None,
+                resolution: false,
+                conflicts: Vec::new(),
+            }),
+        }
+    }
+
+    fn history_state() -> SourceState {
+        SourceState {
+            base: source::Base::HistoryMoved,
+            workspace: source::Workspace::Clean,
+            merge: Merge::None,
+        }
+    }
+
+    #[tokio::test]
+    async fn adopt_history_moves_contained_sandbox_and_synced_refs() {
+        let records = tempfile::TempDir::new().expect("records");
+        let backend = Arc::new(crate::testing::TestBackend::new());
+        let selected = crate::sandbox::selected::Selected::new("test", backend);
+        let test_vcs = Arc::new(crate::testing::TestVcs::new());
+        let vcs: Arc<dyn Vcs> = test_vcs.clone();
+        let stored = record();
+        let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+        let observed = observation("base", "branch", "sandbox", "tree");
+
+        let (_, post) = reconciler
+            .execute(history_state(), &[Step::AdoptHistory], &observed, "message")
+            .await
+            .expect("adopt")
+            .expect("no race");
+
+        assert_eq!(test_vcs.sandbox_set(), vec!["branch"]);
+        assert_eq!(test_vcs.synced_set(), vec!["branch"]);
+        assert_eq!(post.base, source::Base::Synced);
+        assert_eq!(post.merge, Merge::None);
+    }
+
+    #[tokio::test]
+    async fn adopt_history_preserves_a_dirty_bound_workspace_for_snapshot() {
+        let records = tempfile::TempDir::new().expect("records");
+        let backend = Arc::new(crate::testing::TestBackend::new());
+        let selected = crate::sandbox::selected::Selected::new("test", backend);
+        let test_vcs = Arc::new(crate::testing::TestVcs::new().with_tip("branch"));
+        let vcs: Arc<dyn Vcs> = test_vcs.clone();
+        let mut stored = record();
+        stored.binding = Some(WorkspaceBinding::Bound);
+        let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+        let observed = observation("base", "branch", "sandbox", "dirty-tree");
+        let mut state = history_state();
+        state.workspace = source::Workspace::Dirty;
+
+        reconciler
+            .execute(
+                state,
+                &[Step::AdoptHistory, Step::Snapshot],
+                &observed,
+                "message",
+            )
+            .await
+            .expect("adopt")
+            .expect("no race");
+
+        let preserved = test_vcs.materialised_trees();
+        assert_eq!(preserved.len(), 1);
+        assert_eq!(preserved[0].0, "dirty-tree");
+        assert_eq!(test_vcs.snapshot_paths(), vec![preserved[0].1.clone()]);
+    }
+
+    #[tokio::test]
+    async fn adopt_history_records_non_ancestor_instead_of_dropping_it() {
+        let records = tempfile::TempDir::new().expect("records");
+        let backend = Arc::new(crate::testing::TestBackend::new());
+        let selected = crate::sandbox::selected::Selected::new("test", backend);
+        let test_vcs = Arc::new(crate::testing::TestVcs::new().with_ancestor(false));
+        let vcs: Arc<dyn Vcs> = test_vcs.clone();
+        let stored = record();
+        let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+        let observed = observation("base", "branch", "sandbox", "tree");
+
+        let (_, post) = reconciler
+            .execute(history_state(), &[Step::AdoptHistory], &observed, "message")
+            .await
+            .expect("adopt")
+            .expect("no race");
+
+        assert!(test_vcs.sandbox_set().is_empty());
+        assert!(test_vcs.synced_set().is_empty());
+        assert_eq!(post.merge, Merge::Pending);
+        let loaded = metadata_store::load_sandbox_at(records.path(), "demo")
+            .expect("load")
+            .expect("record");
+        let metadata_store::LoadedSandbox::Current(stored) = loaded else {
+            panic!("current");
+        };
+        let merge = stored.merge.expect("held merge");
+        assert_eq!(merge.base, "base");
+        assert_eq!(merge.ours, "sandbox");
+        assert_eq!(merge.theirs, "branch");
+    }
+
+    #[tokio::test]
+    async fn adopt_history_propagates_ref_write_failures() {
+        for operation in [
+            crate::testing::vcs::Operation::SetSandboxTip,
+            crate::testing::vcs::Operation::SetSynced,
+        ] {
+            let records = tempfile::TempDir::new().expect("records");
+            let backend = Arc::new(crate::testing::TestBackend::new());
+            let selected = crate::sandbox::selected::Selected::new("test", backend);
+            let test_vcs = Arc::new(crate::testing::TestVcs::new());
+            test_vcs.fail_once(operation, crate::testing::FaultPoint::Before);
+            let vcs: Arc<dyn Vcs> = test_vcs.clone();
+            let stored = record();
+            let reconciler = Reconciler::new(&vcs, &stored, &selected, records.path());
+            let observed = observation("base", "branch", "sandbox", "tree");
+
+            let error = reconciler
+                .execute(history_state(), &[Step::AdoptHistory], &observed, "message")
+                .await
+                .expect_err("injected failure");
+            assert!(
+                error.to_string().contains(&format!("{operation:?}")),
+                "{error}"
+            );
         }
     }
 
