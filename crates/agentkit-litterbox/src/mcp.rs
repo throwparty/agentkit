@@ -28,7 +28,7 @@ mod error;
 use crate::config_loader;
 use crate::orchestrator::outcome::{Performed, Recovery, WorkspaceBlock};
 use crate::orchestrator::{RecordedSource, SandboxIo, Sandboxes};
-use crate::sandbox::contract::{Error, Execution, Forward};
+use crate::sandbox::contract::{Error, Execution, Forward, SandboxRecord};
 
 use docs::TOOL_DOCS;
 use error::{map_config, map_contract};
@@ -229,17 +229,9 @@ impl SandboxServer {
     ) -> Result<CallToolResult, McpError> {
         let project = self.project_for(&args.name)?;
         let performed = project.create(&args.name).await.map_err(map_contract)?;
-        let mut block = performed.block();
-        let record = performed.value;
-        if block.is_none() {
-            let status = project
-                .source_status(&record.name)
-                .await
-                .map_err(map_contract)?;
-            block = Some(WorkspaceBlock::from_status(status));
-        }
-        let inspection = project.inspect(&record.name).await.map_err(map_contract)?;
-        let content = ContentBlock::json(inspection)
+        let block = performed.block();
+        let (payload, block) = enrich_created(&*project, performed.value, block).await;
+        let content = ContentBlock::json(payload)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         success_with_recovery(content, performed.recovery, block)
     }
@@ -844,6 +836,46 @@ fn command_payload(
         payload["recording_error"] = serde_json::Value::String(error);
     }
     Ok(payload)
+}
+
+/// Enrich a durable create without turning a later status or inspection
+/// failure into a tool error. Detailed failures stay in the daemon log.
+async fn enrich_created(
+    project: &Sandboxes,
+    record: SandboxRecord,
+    mut block: Option<WorkspaceBlock>,
+) -> (serde_json::Value, Option<WorkspaceBlock>) {
+    let mut warnings = Vec::new();
+    if block.is_none() {
+        match project.source_status(&record.name).await {
+            Ok(status) => block = Some(WorkspaceBlock::from_status(status)),
+            Err(error) => {
+                tracing::warn!(sandbox = %record.name, %error, "post-create source status failed");
+                warnings.push("source-status");
+            }
+        }
+    }
+
+    let name = record.name.clone();
+    let mut payload = match project.inspect(&record.name).await {
+        Ok(inspection) => match serde_json::to_value(inspection) {
+            Ok(payload) => payload,
+            Err(error) => {
+                tracing::warn!(sandbox = %record.name, %error, "post-create inspection serialisation failed");
+                warnings.push("inspection-serialisation");
+                serde_json::json!({ "name": name })
+            }
+        },
+        Err(error) => {
+            tracing::warn!(sandbox = %record.name, %error, "post-create inspection failed");
+            warnings.push("inspect");
+            serde_json::json!({ "name": name })
+        }
+    };
+    if !warnings.is_empty() {
+        payload["enrichment_warnings"] = serde_json::json!(warnings);
+    }
+    (payload, block)
 }
 
 fn success_with_recovery(
@@ -2120,6 +2152,32 @@ mod tests {
         })
         .expect("serialises");
         assert_eq!(failed["snapshot_error"], "disk full");
+    }
+
+    #[tokio::test]
+    async fn create_enrichment_failures_preserve_success() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let project = Sandboxes::for_test(
+            create_test_config("jj"),
+            Arc::new(TestVcs::new()),
+            false,
+            "project".to_string(),
+            records.path().to_path_buf(),
+            Selected::new("test", backend.clone()).with_lifecycle(backend.clone()),
+        )
+        .with_source(RecordedSource::Jj);
+        let performed = project.create("demo").await.expect("create");
+        let record = performed.value;
+        backend.fail_next_inspect("injected enrichment failure");
+
+        let (payload, _block) = super::enrich_created(&project, record, None).await;
+
+        assert_eq!(payload["name"], "demo");
+        let warnings = payload["enrichment_warnings"].as_array().expect("warnings");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0], "inspect");
+        assert!(!payload.to_string().contains("injected enrichment failure"));
     }
 
     #[test]

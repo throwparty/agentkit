@@ -181,6 +181,7 @@ pub struct TestBackend {
     exec_gate: Option<Gate>,
     upload_faults: Mutex<Vec<FaultPoint>>,
     exec_faults: Mutex<Vec<String>>,
+    inspect_faults: Mutex<Vec<String>>,
 }
 
 impl Default for TestBackend {
@@ -211,6 +212,7 @@ impl TestBackend {
             exec_gate: None,
             upload_faults: Mutex::new(Vec::new()),
             exec_faults: Mutex::new(Vec::new()),
+            inspect_faults: Mutex::new(Vec::new()),
         }
     }
 
@@ -325,6 +327,14 @@ impl TestBackend {
             .lock()
             .expect("test backend lock")
             .push(stderr.to_string());
+    }
+
+    /// Fail the next inspection with this diagnostic.
+    pub fn fail_next_inspect(&self, message: &str) {
+        self.inspect_faults
+            .lock()
+            .expect("test backend lock")
+            .push(message.to_string());
     }
 
     /// The create requests this backend has seen, in order.
@@ -667,6 +677,14 @@ impl Backend for TestBackend {
         sandbox: &'a SandboxRecord,
     ) -> BoxFuture<'a, Result<Inspection, Error>> {
         Box::pin(async move {
+            if let Some(message) = self
+                .inspect_faults
+                .lock()
+                .map_err(|_| Error::failed("test backend lock poisoned"))?
+                .pop()
+            {
+                return Err(Error::failed(message));
+            }
             // The record is the persisted handle, so a fresh backend reads the
             // provenance from it. Only a delete this backend performed makes a
             // record missing.
