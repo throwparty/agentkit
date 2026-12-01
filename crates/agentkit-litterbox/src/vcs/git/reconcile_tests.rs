@@ -203,6 +203,77 @@ fn staging_leaves_a_conflicted_worktree_and_the_checkout_alone() {
     assert!(again.to_string().contains("already exists"), "{again}");
 }
 
+/// Disjoint changes that `merge-tree` can combine without a conflict.
+fn cleanly_diverged() -> (TempDir, TempDir, GitVcs, crate::vcs::Workspace) {
+    let dir = repository();
+    let root = TempDir::new().expect("reconcile root");
+    let vcs = GitVcs::open(dir.path())
+        .expect("vcs")
+        .set_store_slug("project".to_string())
+        .with_reconcile_root(root.path().to_path_buf());
+    let prepared = vcs.prepare("example").expect("prepare");
+
+    let staging = TempDir::new().expect("staging");
+    vcs.materialise(&prepared.workspace, &prepared.base, staging.path())
+        .expect("materialise");
+    fs::write(staging.path().join("sandbox.txt"), "sandbox\n").expect("write");
+    vcs.snapshot(&prepared.workspace, staging.path(), "snapshot")
+        .expect("snapshot");
+    vcs.set_synced(&prepared.workspace, &prepared.base)
+        .expect("synced");
+
+    git(dir.path(), &["checkout", "-q", "-b", "user"]);
+    fs::write(dir.path().join("user.txt"), "user\n").expect("write");
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-qm", "rewrite"]);
+    let rewritten = git_output(dir.path(), &["rev-parse", "HEAD"]);
+    git(
+        dir.path(),
+        &["update-ref", "refs/heads/litterbox/example", &rewritten],
+    );
+
+    (dir, root, vcs, prepared.workspace)
+}
+
+#[test]
+fn a_clean_merge_is_staged_and_finished_with_both_parents() {
+    let (dir, _root, vcs, workspace) = cleanly_diverged();
+
+    let staged = vcs.stage(&workspace).expect("stage");
+    assert!(staged.conflicts.is_empty(), "{:?}", staged.conflicts);
+    assert_eq!(
+        fs::read_to_string(staged.path.join("sandbox.txt")).expect("sandbox"),
+        "sandbox\n"
+    );
+    assert_eq!(
+        fs::read_to_string(staged.path.join("user.txt")).expect("user"),
+        "user\n"
+    );
+    assert!(
+        !dir.path().join("sandbox.txt").exists(),
+        "the user's checkout is untouched"
+    );
+
+    git(&staged.path, &["commit", "-qm", "merge"]);
+    let merge = git_output(&staged.path, &["rev-parse", "HEAD"]);
+    let parents = git_output(&staged.path, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    let fields: Vec<&str> = parents.split_whitespace().collect();
+    assert_eq!(fields.len(), 3, "{fields:?}");
+    assert_eq!(fields[0], merge);
+    assert_eq!(fields[1], staged.branch.as_str());
+    assert_eq!(
+        fields[2],
+        vcs.sandbox_tip(&workspace).expect("sandbox").as_str()
+    );
+
+    let finished = vcs.finish(&workspace).expect("finish");
+    match finished {
+        crate::vcs::Finished::Landed { branch } => assert_eq!(branch.as_str(), merge),
+        other => panic!("expected a landing, got {other:?}"),
+    }
+    assert!(!dir.path().join("sandbox.txt").exists());
+}
+
 #[test]
 fn finish_lands_the_merge_and_removes_the_worktree() {
     let (dir, _root, vcs, workspace) = diverged();
