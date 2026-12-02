@@ -1,0 +1,12 @@
+[dependencies]
+gpui = "0.2.2"
+
+[package]
+name = "gpui-poc"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
