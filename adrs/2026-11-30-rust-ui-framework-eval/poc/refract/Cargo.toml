@@ -1,0 +1,10 @@
+[package]
+name = "refract-poc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+refract = "0.1.11"
+refract-native = "0.1.11"
+
+[workspace]
