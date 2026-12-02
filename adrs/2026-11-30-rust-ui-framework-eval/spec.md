@@ -1,6 +1,6 @@
 # Evaluate Rust UI frameworks for a desktop ACP client
 
-**Status:** draft  **Created:** 2026-11-30  **Author:** Luke Carrier
+**Status:** implemented  **Created:** 2026-11-30  **Author:** Luke Carrier
 
 The consumer is a planned desktop ACP client. It is on the roadmap but not in this repository, so no source, issue or design note for it exists here. The application under evaluation is therefore a slice of that client: conversation list, transcript, composer and a settings screen. This ADR settles which Rust UI framework would draw that client's window.
 

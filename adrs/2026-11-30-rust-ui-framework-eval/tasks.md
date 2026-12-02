@@ -2,7 +2,7 @@
 
 ## Tasks
 
-### T-001: Devshell inputs and shared scripts
+### T-001: [x] Devshell inputs and shared scripts
 
 Add the graphics inputs to `nix/flake.nix` as devshell entries: wayland, wayland-protocols, libxkbcommon, vulkan-loader, mesa, pkg-config and grim, in `buildInputs` or `nativeBuildInputs` and nothing else. Then create `poc/run.sh`, `poc/measure.sh` and the README skeleton. Both scripts run inside the repository devshell, entered with `direnv` at the root, and no per-crate shell is introduced. `run.sh` takes a crate path, starts it on the Wayland session, waits for a mapped window and writes a screenshot into `poc/<framework>/evidence/`. `measure.sh` takes a crate path, deletes `target`, builds release with `CARGO_INCREMENTAL=0` and `RUSTC_WRAPPER` unset, and appends one row to `poc/measurements.tsv`.
 
@@ -15,7 +15,7 @@ Add the graphics inputs to `nix/flake.nix` as devshell entries: wayland, wayland
 | Depends On |  |
 | References | provisioned-build-environment,isolation,real-window-verification,measurement-record,evidence-quality,reproducible-runs,no-hardware-vulkan,wayland-fallback,no-screenshot-tool |
 
-### T-002: egui application
+### T-002: [x] egui application
 
 Create `poc/egui` with `cargo new`, add an empty `[workspace]` table so the crate is detached from the workspace root, and add `eframe` 0.37.0. Implement the fixture and the six behaviours from `plan.md` in one `main.rs`: sidebar of four conversations, selected transcript, composer with Enter and Send, settings with two toggles, bubbles by author alignment, and light and dark visuals. Hold the fixture values in one module.
 
@@ -28,7 +28,7 @@ Create `poc/egui` with `cargo new`, add an empty `[workspace]` table so the crat
 | Depends On | T-001 |
 | References | shared-fixture,conversation-selection,conversation-view,new-message-submission,settings-surface,message-bubbles,theme-mode,one-project-per-framework,deterministic-fixture,bounded-effort |
 
-### T-003: egui verification and measurement
+### T-003: [x] egui verification and measurement
 
 Drive the egui window through the script twice with `poc/run.sh`. Capture four screenshots: bubbles on and off in light, and light and dark with bubbles on. Run `poc/measure.sh` and write `poc/egui/evidence/notes.md` recording what was clicked, what worked and what needed a workaround.
 
@@ -41,7 +41,7 @@ Drive the egui window through the script twice with `poc/run.sh`. Capture four s
 | Depends On | T-002 |
 | References | real-window-verification,measurement-record,honest-screenshots,nothing-phones-home,bubbles-visible,theme-visible,submission-correct,no-runtime-network,crash-under-script |
 
-### T-004: gpui probe
+### T-004: [x] gpui probe
 
 Create `poc/gpui/probe` with `gpui` 0.2.2 and `gpui-component` 0.12.0: one window, one text input, one button and one switch. Resolve the component crate against gpui 0.2.2 and record the versions that resolved. Build and run it in the repository devshell.
 
@@ -54,7 +54,7 @@ Create `poc/gpui/probe` with `gpui` 0.2.2 and `gpui-component` 0.12.0: one windo
 | Depends On | T-001 |
 | References | real-window-verification,no-substitution,no-switch-widget,provisioned-build-environment,newer-compiler |
 
-### T-005: gpui application
+### T-005: [x] gpui application
 
 Grow the probe crate at `poc/gpui` implementing the fixture and the six behaviours. Use `gpui-component` for the composer, the switches and the theme. Draw bubbles as rounded containers with per-author fills, and keep the transcript in a scrollable column.
 
@@ -67,7 +67,7 @@ Grow the probe crate at `poc/gpui` implementing the fixture and the six behaviou
 | Depends On | T-004 |
 | References | shared-fixture,conversation-selection,conversation-view,new-message-submission,settings-surface,message-bubbles,theme-mode,no-substitution |
 
-### T-006: gpui verification and measurement
+### T-006: [x] gpui verification and measurement
 
 Run the script twice against the gpui window and capture the same four screenshots. Run `poc/measure.sh`, write `poc/gpui/evidence/notes.md`, and record every workaround with the error or documentation that forced it.
 
@@ -80,7 +80,7 @@ Run the script twice against the gpui window and capture the same four screensho
 | Depends On | T-005 |
 | References | real-window-verification,measurement-record,honest-screenshots,bubbles-visible,theme-visible,submission-correct |
 
-### T-007: xilem probe
+### T-007: [x] xilem probe
 
 Create `poc/xilem/probe` with `xilem` 0.4.0: a `text_input`, a `button` and a `portal`. Build and run it in the repository devshell. Record whether `text_input` reports Enter, and whether the view's colours can change on rebuild.
 
@@ -93,7 +93,7 @@ Create `poc/xilem/probe` with `xilem` 0.4.0: a `text_input`, a `button` and a `p
 | Depends On | T-001 |
 | References | real-window-verification,no-switch-widget,provisioned-build-environment,enter-cannot-submit |
 
-### T-008: xilem application
+### T-008: [x] xilem application
 
 Build `poc/xilem` from the probe: `flex` for the two panes, `portal` for the transcript, `text_input` for the composer, `button` for Send and for both toggles because Xilem has no switch. Apply the theme by choosing the colour values passed to the view on rebuild.
 
@@ -106,7 +106,7 @@ Build `poc/xilem` from the probe: `flex` for the two panes, `portal` for the tra
 | Depends On | T-007 |
 | References | shared-fixture,conversation-selection,conversation-view,new-message-submission,settings-surface,message-bubbles,theme-mode,no-switch-widget |
 
-### T-009: xilem verification and measurement
+### T-009: [x] xilem verification and measurement
 
 Run the script twice, capture the four screenshots, record the measurement row and write `poc/xilem/evidence/notes.md`. Note anything the framework forced, including a rebuild that loses state.
 
@@ -119,7 +119,7 @@ Run the script twice, capture the four screenshots, record the measurement row a
 | Depends On | T-008 |
 | References | real-window-verification,measurement-record,honest-screenshots,theme-runtime,bubbles-visible |
 
-### T-010: Rune pin and probe
+### T-010: [x] Rune pin and probe
 
 Choose a `dev` revision of `anomalyco/rune`, copy its `[patch.crates-io]` block verbatim into `poc/rune/Cargo.toml`, and record the revision and commit hash. Build a minimal Rune window with a text input, a button and a switch, then run it in the repository devshell. If the revision fails to build, try the preceding one and record both attempts.
 
@@ -132,7 +132,7 @@ Choose a `dev` revision of `anomalyco/rune`, copy its `[patch.crates-io]` block 
 | Depends On | T-001 |
 | References | git-dependency,supply-chain-caution,provenance-and-licence,real-window-verification,newer-compiler |
 
-### T-011: Rune application
+### T-011: [x] Rune application
 
 Build `poc/rune` with `rune-kit` for TextInput, Switch, the sidebar and the light and dark kits. Implement the fixture and the six behaviours. Keep the headless snapshot path working for evidence.
 
@@ -145,7 +145,7 @@ Build `poc/rune` with `rune-kit` for TextInput, Switch, the sidebar and the ligh
 | Depends On | T-010 |
 | References | shared-fixture,conversation-selection,conversation-view,new-message-submission,settings-surface,message-bubbles,theme-mode,no-substitution |
 
-### T-012: Rune verification and measurement
+### T-012: [x] Rune verification and measurement
 
 Run the script twice against the window, capture the four screenshots, run `poc/measure.sh`, and keep the headless PNG beside the window captures as supplementary evidence.
 
@@ -158,7 +158,7 @@ Run the script twice against the window, capture the four screenshots, run `poc/
 | Depends On | T-011 |
 | References | real-window-verification,measurement-record,honest-screenshots,bubbles-visible,theme-visible |
 
-### T-013: Refract probe
+### T-013: [x] Refract probe
 
 Install the Refract CLI with `cargo install refract --features cli`, scaffold a project with `refract new`, and run `refract dev --platform desktop` from the repository devshell. Record whether a native window appears and whether a field accepts Enter.
 
@@ -171,7 +171,7 @@ Install the Refract CLI with `cargo install refract --features cli`, scaffold a 
 | Depends On | T-001 |
 | References | no-native-linux,no-text-field,provisioned-build-environment,real-window-verification,enter-cannot-submit |
 
-### T-014: Refract application
+### T-014: [x] Refract application
 
 If the probe passes, build `poc/refract` with `refract` 0.1.11 and `refract-native`, taking the composer from its `field` element because `refract-ui` holds no components. If the probe failed, record the failure instead and leave the framework marked failed.
 
@@ -184,7 +184,7 @@ If the probe passes, build `poc/refract` with `refract` 0.1.11 and `refract-nati
 | Depends On | T-013 |
 | References | shared-fixture,conversation-selection,conversation-view,new-message-submission,settings-surface,message-bubbles,theme-mode,no-text-field,no-native-linux |
 
-### T-015: Refract verification and measurement
+### T-015: [x] Refract verification and measurement
 
 For a passing probe, run the script twice, capture the screenshots and record the measurement row. For a failing probe, record the absence in the same places so the matrix has no blank cell.
 
@@ -197,7 +197,7 @@ For a passing probe, run the script twice, capture the screenshots and record th
 | Depends On | T-014 |
 | References | real-window-verification,measurement-record,honest-screenshots,failure-is-evidence |
 
-### T-016: Isolation and cleanup gates
+### T-016: [x] Isolation and cleanup gates
 
 Confirm each crate resolves alone, remove every `target` directory after its measurement row is written, and check that nothing outside the ADR directory and `nix/flake.nix` changed.
 
@@ -210,7 +210,7 @@ Confirm each crate resolves alone, remove every `target` directory after its mea
 | Depends On | T-003,T-006,T-009,T-012,T-015 |
 | References | isolation,workspace-leak,line-budget,reproducible-runs,one-project-per-framework,repository-untouched |
 
-### T-017: Comparison report
+### T-017: [x] Comparison report
 
 Write `evaluation.md` from the measurement rows and the five evidence directories: a per-framework narrative, the matrix, the licence and provenance record, the platform claims separated from results, a ranked recommendation with a fallback, and the evidence that would reverse it.
 
