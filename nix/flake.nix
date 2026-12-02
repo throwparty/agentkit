@@ -214,19 +214,23 @@
               buildInputs = [
                 dbus
                 openssl
+              ]
+              ++ (with pkgs; [
                 # GUI evaluation inputs (adrs/2026-11-30-rust-ui-framework-eval).
-                pkgs.wayland
-                pkgs.wayland-protocols
-                pkgs.libxkbcommon
-                pkgs.vulkan-loader
-                pkgs.mesa
-                pkgs.libxcb
-                pkgs.xorg.libX11
-                pkgs.xorg.libXcursor
-                pkgs.xorg.libXi
-                pkgs.xorg.libXrandr
-                pkgs.grim
-              ];
+                wayland
+                wayland-protocols
+                libxkbcommon
+                vulkan-loader
+                mesa
+                fontconfig
+                libxcb
+                xorg.libX11
+                xorg.libXcursor
+                xorg.libXi
+                xorg.libXrandr
+                grim
+                wtype
+              ]);
               shellHook =
                 let
                   # Embed Nix library paths in RPATH of cargo-built binaries so
@@ -243,6 +247,8 @@
                         pkgs.wayland
                         pkgs.vulkan-loader
                         pkgs.mesa
+                        pkgs.fontconfig
+                        pkgs.freetype
                       ]
                     )
                   );
