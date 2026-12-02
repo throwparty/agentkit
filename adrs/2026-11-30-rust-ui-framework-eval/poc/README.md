@@ -36,7 +36,10 @@ Check them with:
 pkg-config --modversion wayland-client xkbcommon
 ```
 
-`wtype` drives the keyboard in `verify.sh`; `grim` captures the screen.
+`wtype` drives the keyboard in `verify.sh`; `grim` captures the screen. The
+PNGs those tools write stay local: `adrs/**/poc/*/evidence/*.png` is ignored, so
+a checkout carries the logs and notes but not the images. Regenerate them with
+the commands above.
 
 ## Commands
 
