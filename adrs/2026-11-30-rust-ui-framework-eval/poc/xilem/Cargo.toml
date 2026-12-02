@@ -1,0 +1,10 @@
+[package]
+name = "xilem-poc"
+version = "0.1.0"
+edition = "2024"
+default-run = "xilem-poc"
+
+[dependencies]
+xilem = "0.4.0"
+
+[workspace]
