@@ -1,0 +1,6 @@
+framework	build_s	loc	direct_crates	total_crates	binary_bytes
+egui	157	405	1	281	28990816
+gpui	232	478	1	521	25159136
+xilem	149	327	1	258	25876168
+rune	253	394	1	299	47481736
+refract	126	356	2	216	22977096
