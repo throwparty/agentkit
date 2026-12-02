@@ -171,6 +171,7 @@ impl eframe::App for App {
         }
 
         let mut submit = false;
+        let mut enter_pressed = false;
         let mut open_settings = self.settings_open;
 
         ctx.input(|input| {
@@ -197,7 +198,7 @@ impl eframe::App for App {
                 open_settings = false;
             }
             if input.key_pressed(egui::Key::Enter) {
-                submit = true;
+                enter_pressed = true;
             }
         });
 
@@ -231,7 +232,12 @@ impl eframe::App for App {
                         .hint_text(hint)
                         .desired_width(width),
                 );
-                response.request_focus();
+                if ctx.memory(|m| m.focused()).is_none() {
+                    response.request_focus();
+                }
+                if enter_pressed && response.has_focus() {
+                    submit = true;
+                }
                 if ui.button("Send").clicked() {
                     submit = true;
                 }
