@@ -22,8 +22,9 @@ seconds=$((end - start))
 # Application lines: the crate's own rs files, excluding target and generated code.
 loc=$(find "$crate/src" -name '*.rs' -print0 | xargs -0 cat | wc -l)
 
-direct=$( (cd "$crate" && cargo tree --depth 1 --prefix none 2>/dev/null) | wc -l)
-total=$( (cd "$crate" && cargo tree --prefix none 2>/dev/null) | sort -u | wc -l)
+direct=$( (cd "$crate" && cargo tree --depth 1 --prefix none --edges normal 2>/dev/null) | grep -vc -e '^[[:space:]]*$' )
+if [ "$direct" -gt 0 ]; then direct=$((direct - 1)); fi
+total=$( (cd "$crate" && cargo tree --prefix none 2>/dev/null) | sed 's/ (\*)$//' | grep -v -e '^[[:space:]]*$' | sort -u | wc -l)
 
 bin=$(find "$crate/target/release" -maxdepth 1 -type f -executable ! -name '*.d' -printf '%s %p\n' | sort -rn | head -1 | cut -d' ' -f1)
 versions=$( (cd "$crate" && grep -A1 '^name = ' Cargo.lock | grep -E '^(name|version)' | paste - - | sed 's/name = //; s/version = //; s/"//g; s/\t/ /') | tr '\n' ';')
