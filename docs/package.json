@@ -84,6 +84,9 @@
     "tar@^7.5.4": "^8.0.0",
     "webpack-dev-middleware@^7.4.2": "^7.4.6",
     "cross-spawn@^7.0.3": "^7.1.0",
+    "terser@^5.10.0": "^5.51.3",
+    "terser@^5.15.1": "^5.51.3",
+    "terser@^5.31.1": "^5.51.3",
     "serve-handler@npm:^6.1.7": "patch:serve-handler@npm%3A6.1.7#~/.yarn/patches/serve-handler-npm-6.1.7-b26917d24b.patch"
   }
 }
