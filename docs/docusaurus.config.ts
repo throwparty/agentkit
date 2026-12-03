@@ -1,11 +1,17 @@
 import path from "node:path";
 import process from "node:process";
-import type { Config } from "@docusaurus/types";
+import type {
+  Config,
+  ConfigureWebpackUtils,
+  Plugin,
+} from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
-import type { Configuration as WebpackConfiguration } from "webpack";
 import { themes as prismThemes } from "prism-react-renderer";
-import type { Configuration as WebpackConfig } from "webpack";
-import type { ConfigureWebpackUtils } from "@docusaurus/types";
+
+type ConfigureWebpackResult = Exclude<
+  ReturnType<NonNullable<Plugin["configureWebpack"]>>,
+  void
+>;
 
 const config: Config = {
   title: "AgentKit",
@@ -40,10 +46,10 @@ const config: Config = {
       return {
         name: "pnp-resolver",
         configureWebpack(
-          _config: WebpackConfig,
+          _config: ConfigureWebpackResult,
           _isServer: boolean,
           utils: ConfigureWebpackUtils,
-        ): WebpackConfiguration {
+        ): ConfigureWebpackResult {
           const bundler = utils?.currentBundler?.name;
           const alias = {
             "vscode-jsonrpc/lib/common/events.js": path.resolve(
@@ -106,7 +112,7 @@ const config: Config = {
                   },
                 },
               },
-            };
+            } as ConfigureWebpackResult;
           } else if (bundler === "webpack") {
             return {
               resolve: {
