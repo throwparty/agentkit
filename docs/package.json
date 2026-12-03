@@ -40,7 +40,7 @@
     "@rspack/core": "^2.3.3",
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.0",
-    "typescript": "~6.0.3"
+    "typescript": "~7.0.2"
   },
   "browserslist": {
     "production": [
