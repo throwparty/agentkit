@@ -38,7 +38,7 @@
     "@rspack/binding": "^2.3.3",
     "@rspack/binding-darwin-arm64": "^2.3.3",
     "@rspack/core": "^2.3.3",
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.3.0",
     "typescript": "~6.0.3"
   },
