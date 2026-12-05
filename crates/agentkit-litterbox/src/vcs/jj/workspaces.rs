@@ -20,9 +20,15 @@ impl JjVcs {
         let registered = ops::workspaces(self.runner(), &self.root)?;
         let mut active: std::collections::HashSet<String> = registered.iter().cloned().collect();
         for name in &registered {
-            let Some(sandbox) = name.strip_suffix("-staging") else {
+            let Some((sandbox, legacy)) = staging_of(name) else {
                 continue;
             };
+            // An old registration is only ours when its staging directory
+            // exists. A live sandbox may legitimately be called
+            // `<something>-staging`, and that is its own registration.
+            if legacy && !clone::reconcile(&self.root, sandbox).is_dir() {
+                continue;
+            }
             let path = clone::reconcile(&self.root, sandbox);
             let outlived = sandboxes.is_some_and(|names| !names.iter().any(|name| name == sandbox));
             if !path.is_dir() || outlived {
@@ -42,9 +48,10 @@ impl JjVcs {
                 continue;
             };
             let registration = staging_name(&sandbox);
+            let legacy = legacy_staging_name(&sandbox);
             let outlived =
                 sandboxes.is_some_and(|names| !names.iter().any(|name| name == &sandbox));
-            if active.contains(&registration) && !outlived {
+            if (active.contains(&registration) || active.contains(&legacy)) && !outlived {
                 continue;
             }
             remove_path(&entry.path())?;
@@ -53,8 +60,28 @@ impl JjVcs {
     }
 }
 
+/// The workspace registration a sandbox's staging state uses.
+///
+/// `+` cannot appear in a sandbox name, so a sandbox called `demo-staging` is
+/// never mistaken for the staging workspace of `demo`.
 pub(super) fn staging_name(sandbox: &str) -> String {
+    format!("{sandbox}+staging")
+}
+
+/// The registration older versions used, kept for migration.
+fn legacy_staging_name(sandbox: &str) -> String {
     format!("{sandbox}-staging")
+}
+
+/// The sandbox a registration stages, and whether it uses the legacy name.
+fn staging_of(name: &str) -> Option<(&str, bool)> {
+    if let Some(sandbox) = name.strip_suffix("+staging") {
+        return Some((sandbox, false));
+    }
+    if let Some(sandbox) = name.strip_suffix("-staging") {
+        return Some((sandbox, true));
+    }
+    None
 }
 
 pub(super) fn remove_path(path: &Path) -> Result<(), Error> {
@@ -67,5 +94,19 @@ pub(super) fn remove_path(path: &Path) -> Result<(), Error> {
         std::fs::remove_dir_all(path).map_err(Error::Io)
     } else {
         std::fs::remove_file(path).map_err(Error::Io)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{legacy_staging_name, staging_name, staging_of};
+
+    #[test]
+    fn a_sandbox_named_like_staging_is_not_a_staging_registration() {
+        assert_eq!(staging_name("demo"), "demo+staging");
+        assert_ne!(staging_name("demo"), legacy_staging_name("demo"));
+        assert_eq!(staging_of("demo+staging"), Some(("demo", false)));
+        assert_eq!(staging_of("demo-staging"), Some(("demo", true)));
+        assert_eq!(staging_of("demo"), None);
     }
 }
