@@ -2436,6 +2436,64 @@ mod tests {
         assert!(!payload.to_string().contains("injected enrichment failure"));
     }
 
+    #[tokio::test]
+    async fn create_preserves_success_when_status_and_inspection_enrichment_fail() {
+        for inspect_failure in [false, true] {
+            let records = TempDir::new().expect("records");
+            let backend = Arc::new(TestBackend::new());
+            let vcs = Arc::new(TestVcs::new());
+            vcs.fail_once(
+                crate::testing::vcs::Operation::Synced,
+                crate::testing::FaultPoint::Before,
+            );
+            let project = Sandboxes::for_test(
+                Config::default(),
+                vcs,
+                false,
+                "project".to_string(),
+                records.path().to_path_buf(),
+                Selected::new("test", backend.clone()).with_lifecycle(backend.clone()),
+            )
+            .with_source(RecordedSource::Jj);
+            let server = server_with_startup(
+                Config::default(),
+                project,
+                Arc::new(|_, _| Ok(None)),
+                Arc::new(|_, _| unreachable!()),
+            );
+            if inspect_failure {
+                backend.fail_next_inspect("injected enrichment failure");
+            }
+
+            let result = server
+                .sandbox_create(Parameters(SandboxCreateArgs {
+                    name: "demo".to_string(),
+                }))
+                .await
+                .expect("durable create succeeds");
+            assert_eq!(result.content.len(), 1, "no workspace block is fabricated");
+            let block = serde_json::to_value(&result.content[0]).expect("create content");
+            let payload: serde_json::Value =
+                serde_json::from_str(block["text"].as_str().expect("JSON text content"))
+                    .expect("create payload");
+            let warnings = payload["enrichment_warnings"]
+                .as_array()
+                .expect("enrichment warnings");
+            assert_eq!(warnings[0], "source-status");
+            assert_eq!(warnings.len(), if inspect_failure { 2 } else { 1 });
+            if inspect_failure {
+                assert_eq!(warnings[1], "inspect");
+            }
+            assert!(!payload.to_string().contains("injected enrichment failure"));
+            assert!(
+                crate::metadata_store::load_sandbox_at(records.path(), "demo")
+                    .expect("load")
+                    .is_some(),
+                "the created record remains durable"
+            );
+        }
+    }
+
     #[test]
     fn recording_errors_redact_host_paths_and_backend_stderr() {
         let raw = "/home/luke/.local/state/agentkit/vcs/jj/project: fatal: git update-ref failed";
