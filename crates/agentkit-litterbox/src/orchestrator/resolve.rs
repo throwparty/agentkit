@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::metadata_store::{self, ResolutionPhase, StoredResolution, StoredSandbox};
+use crate::orchestrator::error::contract_error;
 use crate::orchestrator::reconcile::Reconciler;
-use crate::orchestrator::service::contract_error;
 use crate::sandbox::contract::Error;
 use crate::sandbox::contract::WorkspaceBinding;
 use crate::sandbox::selected::Selected;
