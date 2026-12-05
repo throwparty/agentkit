@@ -8,9 +8,12 @@ mod clone;
 mod config;
 mod history;
 mod ops;
+mod refs;
 mod restore;
 
 pub use config::JjVcsConfig;
+
+use refs::{branch_name, sandbox_of, synced_ref};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -85,7 +88,7 @@ impl JjVcs {
         Ok(vcs)
     }
 
-    fn runner(&self) -> &dyn CommandRunner {
+    pub(super) fn runner(&self) -> &dyn CommandRunner {
         self.runner.as_ref()
     }
 
@@ -154,27 +157,6 @@ impl JjVcs {
         Ok(())
     }
 
-    /// Publish through Git's compare-and-swap, then make jj observe and verify
-    /// the landed revision. Repeating an already landed publish is a no-op.
-    pub(super) fn update_shared_ref(
-        &self,
-        reference: &str,
-        new: &str,
-        expected: &str,
-    ) -> Result<(), Error> {
-        self.sync_bookmarks()?;
-        let current = ops::git(self.runner(), &self.root, &["rev-parse", reference])?;
-        if current == new {
-            return Ok(());
-        }
-        ops::git_update_ref(self.runner(), &self.root, reference, new, expected)?;
-        self.sync_bookmarks().map_err(|error| Error::Backend {
-            operation: "reconcile a published jj bookmark".to_string(),
-            message: format!(
-                "{reference} may already name {new}; retry the operation to reconcile Git and jj: {error}"
-            ),
-        })
-    }
 
     /// Apply the per-repo config string the clone includes.
     ///
@@ -301,68 +283,6 @@ impl JjVcs {
         Ok(())
     }
 
-    fn write_synced(&self, sandbox: &str, revision: &str) -> Result<(), Error> {
-        ops::git(
-            self.runner(),
-            &self.root,
-            &["update-ref", &synced_ref(sandbox), revision],
-        )?;
-        Ok(())
-    }
-
-    fn write_sandbox(&self, sandbox: &str, revision: &str) -> Result<(), Error> {
-        ops::git(
-            self.runner(),
-            &self.root,
-            &["update-ref", &sandbox_ref(sandbox), revision],
-        )?;
-        Ok(())
-    }
-
-    fn read_sandbox(&self, sandbox: &str) -> Result<Revision, Error> {
-        Ok(Revision::new(ops::git(
-            self.runner(),
-            &self.root,
-            &["rev-parse", &sandbox_ref(sandbox)],
-        )?))
-    }
-
-    fn read_legacy_sandbox(&self, sandbox: &str) -> Result<Revision, Error> {
-        Ok(Revision::new(ops::git(
-            self.runner(),
-            &self.root,
-            &["rev-parse", &legacy_sandbox_ref(sandbox)],
-        )?))
-    }
-
-    /// Read or migrate the saved revision while the caller holds the clone lock.
-    fn sandbox_tip_locked(&self, workspace: &Workspace) -> Result<Revision, Error> {
-        let sandbox = sandbox_of(workspace);
-        match self.read_sandbox(sandbox) {
-            Ok(revision) => Ok(revision),
-            Err(_) => {
-                if let Ok(saved) = self.read_legacy_sandbox(sandbox) {
-                    self.write_sandbox(sandbox, saved.as_str())?;
-                    ops::git(
-                        self.runner(),
-                        &self.root,
-                        &["update-ref", "-d", &legacy_sandbox_ref(sandbox)],
-                    )?;
-                    return Ok(saved);
-                }
-                let target = self.workspace(sandbox);
-                if target.is_dir() {
-                    let saved = self.working_copy_tip(workspace)?;
-                    self.write_sandbox(sandbox, saved.as_str())?;
-                    Ok(saved)
-                } else {
-                    Err(Error::NotFound {
-                        name: sandbox.to_string(),
-                    })
-                }
-            }
-        }
-    }
 
     fn archive(&self, spec: &str, into: &Path) -> Result<(), Error> {
         let args = vec![
@@ -385,22 +305,6 @@ impl JjVcs {
     }
 }
 
-fn branch_name(sandbox: &str) -> String {
-    format!("litterbox/{sandbox}")
-}
-
-fn synced_ref(sandbox: &str) -> String {
-    format!("refs/litterbox/synced/{sandbox}")
-}
-
-/// The saved sandbox revision, kept apart from the workspace's mutable `@`.
-fn sandbox_ref(sandbox: &str) -> String {
-    format!("refs/litterbox/workspaces/{sandbox}")
-}
-
-fn legacy_sandbox_ref(sandbox: &str) -> String {
-    format!("refs/litterbox/sandbox/{sandbox}")
-}
 
 fn staging_name(sandbox: &str) -> String {
     format!("{sandbox}-staging")
@@ -419,13 +323,6 @@ fn remove_path(path: &Path) -> Result<(), Error> {
     }
 }
 
-fn sandbox_of(workspace: &Workspace) -> &str {
-    workspace
-        .branch()
-        .as_str()
-        .strip_prefix("litterbox/")
-        .unwrap_or_else(|| workspace.branch().as_str())
-}
 
 fn unsupported(operation: &str) -> Error {
     Error::Unsupported {
@@ -781,16 +678,7 @@ impl Vcs for JjVcs {
             if bookmarked {
                 let _ = ops::jj_ok(self.runner(), &self.root, &["bookmark", "delete", &branch]);
             }
-            let _ = ops::git(
-                self.runner(),
-                &self.root,
-                &["update-ref", "-d", &synced_ref(sandbox)],
-            );
-            let _ = ops::git(
-                self.runner(),
-                &self.root,
-                &["update-ref", "-d", &sandbox_ref(sandbox)],
-            );
+            self.delete_refs(sandbox);
             return Err(error);
         }
         Ok(Prepared {
@@ -957,21 +845,7 @@ impl Vcs for JjVcs {
             let _ = std::fs::remove_dir_all(&workspace);
         }
         let _ = ops::jj_ok(self.runner(), &self.root, &["bookmark", "delete", &branch]);
-        let _ = ops::git(
-            self.runner(),
-            &self.root,
-            &["update-ref", "-d", &synced_ref(sandbox)],
-        );
-        let _ = ops::git(
-            self.runner(),
-            &self.root,
-            &["update-ref", "-d", &sandbox_ref(sandbox)],
-        );
-        let _ = ops::git(
-            self.runner(),
-            &self.root,
-            &["update-ref", "-d", &legacy_sandbox_ref(sandbox)],
-        );
+        self.delete_refs(sandbox);
         Ok(())
     }
 
