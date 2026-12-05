@@ -116,17 +116,6 @@ impl<'a> Restorer<'a> {
         let inspection = self.selected.core().inspect(&self.stored.sandbox).await?;
         let live = matches!(inspection.status, SandboxStatus::Active);
         let binding = self.stored.binding();
-        if binding == WorkspaceBinding::Copied && matches!(inspection.status, SandboxStatus::Paused)
-        {
-            // Resume only restarts compute. The old workspace would be
-            // snapshotted over the restored refs by the next command.
-            return Err(Error::Denied {
-                operation: "restore".to_string(),
-                reason: "the sandbox is paused; resume it before restoring so its workspace is \
-                         not left stale"
-                    .to_string(),
-            });
-        }
         let staging = self.vcs.staging(&self.workspace);
         // A copied workspace is only readable through running compute. When
         // compute is absent or paused, skip the observation and the workspace
@@ -147,10 +136,7 @@ impl<'a> Restorer<'a> {
                     || staging.is_some()
             }
             None => {
-                self.stored.merge.is_some()
-                    || self.stored.resolution.is_some()
-                    || staging.is_some()
-                    || !matches!(inspection.status, SandboxStatus::Missing)
+                self.stored.merge.is_some() || self.stored.resolution.is_some() || staging.is_some()
             }
         };
 

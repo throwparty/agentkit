@@ -2888,7 +2888,7 @@ mod seam_tests {
     }
 
     #[tokio::test]
-    async fn restoring_a_paused_copied_sandbox_is_refused() {
+    async fn restoring_a_paused_copied_sandbox_defers_its_workspace() {
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
         let vcs = Arc::new(
@@ -2929,20 +2929,16 @@ mod seam_tests {
         sandboxes.create("demo").await.expect("create");
         sandboxes.pause("demo").await.expect("pause");
 
-        let error = sandboxes
-            .restore(
-                "demo",
-                "2",
-                RestoreFlags {
-                    discard_work: true,
-                    discard_resolution: false,
-                },
-            )
+        let restored = sandboxes
+            .restore("demo", "2", RestoreFlags::default())
             .await
-            .expect_err("a paused copied sandbox cannot be restored");
+            .expect("a paused copied restore moves refs without live compute");
 
-        assert!(error.to_string().contains("paused"), "{error}");
-        assert!(vcs.restored().is_empty(), "a refusal writes no refs");
+        assert_eq!(restored.workspace, WorkspaceOutcome::Deferred);
+        assert_eq!(
+            vcs.restored(),
+            vec![("branch".to_string(), "target".to_string())]
+        );
     }
 
     fn record(name: &str, backend: &str) -> StoredSandbox {
