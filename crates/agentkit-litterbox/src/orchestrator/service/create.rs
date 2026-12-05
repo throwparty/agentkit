@@ -16,6 +16,7 @@ use super::Sandboxes;
 use super::refs::{log_refusal, preparation_failure, step_refusal};
 
 impl Sandboxes {
+    /// Create a sandbox, or repair one whose compute is missing.
     pub async fn create(&self, name: &str) -> Result<Performed<SandboxRecord>, Error> {
         let name = self.valid_name(name)?;
         let _lock = self.acquire_lock(&name, "create").await?;
