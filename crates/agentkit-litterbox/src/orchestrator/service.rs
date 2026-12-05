@@ -134,7 +134,7 @@ impl Sandboxes {
     fn remote(&self) -> bool {
         match &self.source {
             RecordedSource::Git { mode } => *mode == crate::domain::ScmMode::Remote,
-            RecordedSource::Jj => true,
+            RecordedSource::Jj => false,
             RecordedSource::Unsupported { .. } => false,
         }
     }
@@ -828,11 +828,9 @@ impl Sandboxes {
                     Err(error) => return Err(contract_error(error)),
                 }
 
-                // A bound sandbox owns a host directory, so a delete that
-                // released one asks the backend to sweep whatever is left.
-                if (stored.remote || stored.binding() == WorkspaceBinding::Bound)
-                    && let Err(error) = self.vcs.prune()
-                {
+                // Pruning is idempotent and VCS-owned. It releases bound
+                // workspaces and empty stores without treating jj as a Git mode.
+                if let Err(error) = self.vcs.prune() {
                     tracing::warn!(project = %self.project_slug, %error, "project storage may remain");
                 }
 
@@ -3997,6 +3995,25 @@ mod seam_tests {
             1,
             "a bound sandbox asks the backend to sweep what it left"
         );
+    }
+
+    #[tokio::test]
+    async fn delete_prunes_a_copied_jj_store_without_a_git_remote_fact() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(TestVcs::new());
+        let sandboxes =
+            orchestrator_vcs(records.path(), backend, vcs.clone()).with_source(RecordedSource::Jj);
+        sandboxes.create("demo").await.expect("create");
+        let stored = current_record(records.path(), "demo");
+        assert_eq!(stored.vcs(), "jj");
+        assert!(!stored.remote, "jj carries no Git remote mode");
+
+        sandboxes
+            .delete("demo", DeleteGuards::ALL)
+            .await
+            .expect("delete");
+        assert_eq!(vcs.prunes(), 1, "the VCS owns idempotent pruning");
     }
 
     #[tokio::test]
