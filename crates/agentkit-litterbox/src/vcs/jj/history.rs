@@ -20,6 +20,7 @@ pub(super) fn read(
     root: &Path,
     branch: &str,
 ) -> Result<Vec<HistoryStep>, Error> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let template = r#"self.id() ++ "\t" ++ self.time().start().format("%s") ++ "\t" ++ self.description().first_line() ++ "\n""#;
     let log = ops::jj(
         runner,
@@ -62,6 +63,12 @@ pub(super) fn read(
             continue;
         };
         operations += 1;
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::Backend {
+                operation: "read jj history".to_string(),
+                message: "the 30-second cumulative history scan deadline expired".to_string(),
+            });
+        }
         let time = time.parse::<i64>().unwrap_or(0);
         let value = ops::jj(
             runner,
