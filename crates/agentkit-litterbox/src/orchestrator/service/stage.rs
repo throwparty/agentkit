@@ -6,6 +6,7 @@ use crate::vcs::{Finished, Staged, Workspace as VcsWorkspace};
 use super::Sandboxes;
 
 impl Sandboxes {
+    /// Stage the host merge in a linked worktree.
     pub async fn stage(&self, name: &str) -> Result<Staged, Error> {
         let _lock = self.acquire_lock(name, "stage").await?;
         let stored = self.stored(name)?;
