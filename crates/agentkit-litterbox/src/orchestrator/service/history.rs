@@ -1,8 +1,6 @@
 use crate::metadata_store::StoredSandbox;
 use crate::orchestrator::error::contract_error;
-use crate::orchestrator::history::{
-    HistoryReport, HistoryRestore, RestoreFlags, WorkspaceOutcome,
-};
+use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags, WorkspaceOutcome};
 use crate::orchestrator::report::{Report, finalize_report, source_state};
 use crate::orchestrator::restore::Restorer;
 use crate::sandbox::contract::Error;

@@ -21,6 +21,10 @@ pub(super) fn read(
     branch: &str,
 ) -> Result<Vec<HistoryStep>, Error> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let expired = || Error::Backend {
+        operation: "read jj history".to_string(),
+        message: "the 30-second cumulative history scan deadline expired".to_string(),
+    };
     let template = r#"self.id() ++ "\t" ++ self.time().start().format("%s") ++ "\t" ++ self.description().first_line() ++ "\n""#;
     let log = ops::jj(
         runner,
@@ -36,6 +40,9 @@ pub(super) fn read(
             template,
         ],
     )?;
+    if std::time::Instant::now() >= deadline {
+        return Err(expired());
+    }
 
     let revset = format!("bookmarks({branch})");
     let mut run: Option<(String, i64, String)> = None;
@@ -64,10 +71,7 @@ pub(super) fn read(
         };
         operations += 1;
         if std::time::Instant::now() >= deadline {
-            return Err(Error::Backend {
-                operation: "read jj history".to_string(),
-                message: "the 30-second cumulative history scan deadline expired".to_string(),
-            });
+            return Err(expired());
         }
         let time = time.parse::<i64>().unwrap_or(0);
         let value = ops::jj(
@@ -90,6 +94,12 @@ pub(super) fn read(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
+        // Each command carries its own budget, so the scan can only notice
+        // the cumulative deadline when a command returns. Never report a
+        // result that arrived after it.
+        if std::time::Instant::now() >= deadline {
+            return Err(expired());
+        }
 
         match value {
             None => {
@@ -120,6 +130,9 @@ pub(super) fn read(
             operations = operations,
             "the jj operation log scan reached its cap; older steps are not listed"
         );
+    }
+    if std::time::Instant::now() >= deadline {
+        return Err(expired());
     }
 
     Ok(steps)
