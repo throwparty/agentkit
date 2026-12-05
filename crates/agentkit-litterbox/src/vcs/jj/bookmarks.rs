@@ -74,7 +74,6 @@ impl JjVcs {
         Ok(())
     }
 
-
     /// Apply the per-repo config string the clone includes.
     ///
     /// jj keeps a repository's config under the user's config directory, keyed

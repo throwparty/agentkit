@@ -151,9 +151,9 @@ impl crate::process::CommandRunner for BookmarkViewRunner {
             let mut output =
                 crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)?;
             let owns = |line: &str| {
-                line.split('\t').next().is_some_and(|names| {
-                    names.split_whitespace().any(|name| name == self.branch)
-                })
+                line.split('\t')
+                    .next()
+                    .is_some_and(|names| names.split_whitespace().any(|name| name == self.branch))
             };
             let rows: Vec<String> = output
                 .stdout_text()
@@ -246,9 +246,7 @@ impl crate::process::CommandRunner for RaceRunner {
             && !self.fired.swap(true, std::sync::atomic::Ordering::SeqCst)
         {
             let status = std::process::Command::new("git")
-                .current_dir(
-                    cwd.ok_or_else(|| "the race needs a working directory".to_string())?,
-                )
+                .current_dir(cwd.ok_or_else(|| "the race needs a working directory".to_string())?)
                 .args(["update-ref", &self.reference, &self.external])
                 .status()
                 .map_err(|error| error.to_string())?;
@@ -291,8 +289,7 @@ impl crate::process::CommandRunner for ImportFailureRunner {
             && args[0] == "update-ref"
             && args[1] == self.reference
         {
-            let output =
-                crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)?;
+            let output = crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)?;
             if output.success() {
                 self.updated
                     .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -370,8 +367,8 @@ fn unchanged_config_open_skips_candidate_validation() {
     let vcs = vcs.with_config(None);
     vcs.apply_config().expect("clear config");
     assert_eq!(validations.load(std::sync::atomic::Ordering::SeqCst), 2);
-    let path = super::ops::jj(&runner(), &vcs.root, &["config", "path", "--repo"])
-        .expect("config path");
+    let path =
+        super::ops::jj(&runner(), &vcs.root, &["config", "path", "--repo"]).expect("config path");
     assert_eq!(std::fs::read_to_string(path).expect("overlay"), "");
 }
 
@@ -457,8 +454,7 @@ fn restore_adds_one_forward_commit() {
         restored.revision
     );
     assert_eq!(vcs.synced(&workspace).expect("synced"), restored.revision);
-    let written =
-        std::fs::read_to_string(vcs.workspace("demo").join("file.txt")).expect("read");
+    let written = std::fs::read_to_string(vcs.workspace("demo").join("file.txt")).expect("read");
     assert_eq!(written, "one\n");
     assert!(
         vcs.conflicts(&restored.revision)
@@ -955,8 +951,7 @@ fn the_config_string_is_applied_to_the_clone() {
         .with_config(Some("[ui]\ncolor = \"never\"\n".to_string()));
     vcs.prepare("demo").expect("prepare");
 
-    let value =
-        super::ops::jj(&runner(), &root, &["config", "get", "ui.color"]).expect("config");
+    let value = super::ops::jj(&runner(), &root, &["config", "get", "ui.color"]).expect("config");
     assert!(value.contains("never"), "{value}");
 }
 
@@ -1536,8 +1531,7 @@ fn prepare_rolls_back_every_partial_creation_step() {
             super::refs::sandbox_ref("demo"),
         ] {
             assert!(
-                super::ops::git(&runner(), &root, &["rev-parse", "--verify", &reference])
-                    .is_err(),
+                super::ops::git(&runner(), &root, &["rev-parse", "--verify", &reference]).is_err(),
                 "{step}: {reference} removed"
             );
         }
@@ -1860,8 +1854,8 @@ fn expose_repoints_a_remote_left_by_the_other_tool() {
 
     assert!(vcs.expose("litterbox").expect("repoint the remote"));
 
-    let url = super::ops::git(&runner(), host.path(), &["remote", "get-url", "litterbox"])
-        .expect("url");
+    let url =
+        super::ops::git(&runner(), host.path(), &["remote", "get-url", "litterbox"]).expect("url");
     assert_eq!(
         Path::new(url.trim()),
         root,
