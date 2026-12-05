@@ -230,7 +230,7 @@ impl SandboxServer {
         let project = self.project_for(&args.name)?;
         let performed = project.create(&args.name).await.map_err(map_contract)?;
         let block = performed.block();
-        let (payload, block) = enrich_created(&*project, performed.value, block).await;
+        let (payload, block) = enrich_created(&project, performed.value, block).await;
         let content = ContentBlock::json(payload)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         success_with_recovery(content, performed.recovery, block)
