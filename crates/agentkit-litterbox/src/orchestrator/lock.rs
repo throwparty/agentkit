@@ -151,6 +151,14 @@ async fn acquire_with_deadline_observed(
     deadline: Instant,
     on_event: Observer,
 ) -> Result<Guard, Error> {
+    let mut components = Path::new(name).components();
+    if !matches!(components.next(), Some(std::path::Component::Normal(_)))
+        || components.next().is_some()
+    {
+        return Err(Error::failed(
+            "a sandbox lock name must be one normal path component",
+        ));
+    }
     let started = Instant::now();
     let key = records_dir.join(name);
     let local = local_lock(&key);
@@ -341,6 +349,23 @@ mod tests {
                 waited
             }
             other => panic!("expected a lock conflict, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn path_aliases_are_refused_before_creating_lock_files() {
+        let records = TempDir::new().expect("records");
+        let outside = records.path().join("outside.lock");
+        for name in [
+            "../demo".to_string(),
+            "nested/demo".to_string(),
+            outside.display().to_string(),
+        ] {
+            acquire(records.path(), &name)
+                .await
+                .expect_err("a path alias is not a lock name");
+            assert!(!records.path().join(".locks").exists());
+            assert!(!outside.exists());
         }
     }
 
