@@ -1,4 +1,3 @@
-
 use crate::metadata_store::{self, StoredSandbox};
 use crate::orchestrator::error::{contract_error, pending_restore_error};
 use crate::orchestrator::outcome::Recovery;
@@ -12,7 +11,11 @@ use super::refs::{port, sandbox_ref};
 use super::{PausedPolicy, Sandboxes};
 
 impl Sandboxes {
-    pub(super) async fn repair_locked(&self, name: &str, selected: &Selected) -> Result<Recovery, Error> {
+    pub(super) async fn repair_locked(
+        &self,
+        name: &str,
+        selected: &Selected,
+    ) -> Result<Recovery, Error> {
         let stored = self.stored(name)?;
         let name = stored.sandbox.name.clone();
         if let Some(pending) = &stored.restore {
@@ -249,7 +252,11 @@ impl Sandboxes {
     }
 
     /// Whether deleting `stored` would drop work the shared branch does not have.
-    pub(super) fn unmerged(&self, stored: &StoredSandbox, workspace: &VcsWorkspace) -> Result<bool, Error> {
+    pub(super) fn unmerged(
+        &self,
+        stored: &StoredSandbox,
+        workspace: &VcsWorkspace,
+    ) -> Result<bool, Error> {
         if stored.resolution.is_some() || stored.restore.is_some() {
             return Ok(true);
         }
@@ -271,5 +278,4 @@ impl Sandboxes {
             (Err(error), _) => Err(contract_error(error)),
         }
     }
-
 }

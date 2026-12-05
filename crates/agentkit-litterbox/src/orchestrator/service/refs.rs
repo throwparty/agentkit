@@ -130,7 +130,11 @@ pub(super) fn step_refusal(
 }
 
 /// Turn a preparation error into a structured provisioning failure.
-pub(super) fn failure_of(backend: &str, step: &ProvisionStep, error: PrepareError) -> ProvisioningFailure {
+pub(super) fn failure_of(
+    backend: &str,
+    step: &ProvisionStep,
+    error: PrepareError,
+) -> ProvisioningFailure {
     ProvisioningFailure::new(
         error.class,
         Some(backend.to_string()),
@@ -142,7 +146,11 @@ pub(super) fn failure_of(backend: &str, step: &ProvisionStep, error: PrepareErro
 }
 
 /// Turn a preparation error into a contract error.
-pub(super) fn preparation_failure(backend: &str, step: &ProvisionStep, error: PrepareError) -> Error {
+pub(super) fn preparation_failure(
+    backend: &str,
+    step: &ProvisionStep,
+    error: PrepareError,
+) -> Error {
     Error::Provisioning {
         failure: Box::new(failure_of(backend, step, error)),
     }

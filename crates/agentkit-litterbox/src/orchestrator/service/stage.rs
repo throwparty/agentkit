@@ -34,5 +34,4 @@ impl Sandboxes {
         let workspace = VcsWorkspace::from_branch(&stored.branch_name);
         self.vcs.discard_stage(&workspace).map_err(contract_error)
     }
-
 }
