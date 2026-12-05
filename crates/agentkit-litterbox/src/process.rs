@@ -466,6 +466,7 @@ fn wait(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
     use std::io::{BufRead, BufReader};
 
     use super::*;
