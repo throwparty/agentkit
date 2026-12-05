@@ -32,6 +32,8 @@ pub enum Operation {
     Advance,
     /// Move the saved sandbox tip.
     SetSandboxTip,
+    /// Read the synced revision.
+    Synced,
     /// Move the synced revision.
     SetSynced,
     /// Restore the shared and sandbox refs.
@@ -747,7 +749,9 @@ impl Vcs for TestVcs {
     }
 
     fn synced(&self, _workspace: &Workspace) -> Result<Revision, Error> {
-        Ok(Revision::new(self.state().synced.clone()))
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Synced, FaultPoint::Before)?;
+        Ok(Revision::new(state.synced.clone()))
     }
 
     fn set_synced(&self, _workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
