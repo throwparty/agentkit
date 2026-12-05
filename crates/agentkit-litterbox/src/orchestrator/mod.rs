@@ -1,6 +1,6 @@
 //! Pairing a branch with compute.
 //!
-//! `orchestrator/service.rs` is the only module that creates or deletes a
+//! The service module is the only one that creates or deletes a
 //! branch; a backend is handed a prepared workspace and never learns that a
 //! branch exists.
 

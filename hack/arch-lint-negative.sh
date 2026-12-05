@@ -112,17 +112,17 @@ plant "crates/agentkit-litterbox/src/backends/registry.rs" \
   "registry-to-provision" \
   "litterbox-registry"
 
-plant "crates/agentkit-litterbox/src/orchestrator/service.rs" \
+plant "crates/agentkit-litterbox/src/orchestrator/service/mod.rs" \
   "use crate::backends::docker::BACKEND as _;" \
   "orchestrator-to-backend" \
   "litterbox-orchestrator"
 
-plant "crates/agentkit-litterbox/src/orchestrator/service.rs" \
+plant "crates/agentkit-litterbox/src/orchestrator/service/mod.rs" \
   "use crate::vcs::git::GitVcs as _;" \
   "orchestrator-to-git" \
   "litterbox-orchestrator"
 
-plant "crates/agentkit-litterbox/src/orchestrator/service.rs" \
+plant "crates/agentkit-litterbox/src/orchestrator/service/mod.rs" \
   "use crate::vcs::git_common::IgnoreFiles as _;" \
   "orchestrator-to-git-common" \
   "litterbox-orchestrator"

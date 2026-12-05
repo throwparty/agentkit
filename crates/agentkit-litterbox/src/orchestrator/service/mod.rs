@@ -38,6 +38,7 @@ use crate::vcs::{
     Workspace as VcsWorkspace,
 };
 use futures_util::StreamExt;
+
 /// How long host preparation may take before its commands are killed and
 /// reaped. Preparation runs before a backend's create budget starts, so it
 /// carries its own.
@@ -2319,7 +2320,6 @@ impl From<VcsError> for SandboxError {
         }
     }
 }
-
 #[cfg(test)]
 mod seam_tests {
     use std::path::{Path, PathBuf};
