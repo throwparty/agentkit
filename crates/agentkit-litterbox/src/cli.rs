@@ -843,6 +843,12 @@ async fn handle_delete(backend: Option<String>, name: String, guards: DeleteGuar
     }
 }
 
+fn recording_error_warning(error: Option<&str>) -> Option<&'static str> {
+    error.map(|_| {
+        "warning: the command completed but its snapshot could not be recorded; see the Litterbox log for details"
+    })
+}
+
 async fn handle_shell(backend: Option<String>, name: String, command: Vec<String>) -> ExitCode {
     let config = match load_config(backend) {
         Ok(config) => config,
@@ -865,6 +871,9 @@ async fn handle_shell(backend: Option<String>, name: String, command: Vec<String
         if let Some(fallback) = &recovery.fallback {
             eprintln!("warning: {fallback}");
         }
+    }
+    if let Some(warning) = recording_error_warning(performed.recording_error()) {
+        eprintln!("{warning}");
     }
     let result = performed.value;
 
@@ -1483,8 +1492,8 @@ fn doctor_failure_report(error: &Error, backend: Option<&str>) -> DoctorReport {
 mod tests {
     use super::{
         DoctorError, DoctorReport, DoctorState, DoctorStep, build_doctor_report, doctor_exit_code,
-        doctor_failure_report, listing_failed, remote_fetch_command, render_backends,
-        render_doctor, restore_workspace_explanation, shell_exit_code, utc_time,
+        doctor_failure_report, listing_failed, recording_error_warning, remote_fetch_command,
+        render_backends, render_doctor, restore_workspace_explanation, shell_exit_code, utc_time,
     };
     use crate::backends;
     use crate::config::{Config, ProjectConfig};
@@ -1500,6 +1509,15 @@ mod tests {
         assert_eq!(utc_time(0), "1970-01-01 00:00:00Z");
         assert_eq!(utc_time(1_700_000_000), "2023-11-14 22:13:20Z");
         assert_eq!(utc_time(-1), "1969-12-31 23:59:59Z");
+    }
+
+    #[test]
+    fn a_recording_failure_has_a_generic_cli_warning() {
+        let warning = recording_error_warning(Some("/host/private stderr"))
+            .expect("recording failures are visible");
+        assert!(warning.contains("snapshot could not be recorded"));
+        assert!(!warning.contains("/host/private"));
+        assert!(recording_error_warning(None).is_none());
     }
 
     #[test]
