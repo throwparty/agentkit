@@ -1029,9 +1029,11 @@ impl Sandboxes {
         let mut seen = BTreeSet::new();
 
         for entry in metadata_store::entries_in(&self.records_dir) {
-            seen.insert(entry.name.clone());
             match entry.loaded {
                 Ok(LoadedSandbox::Current(stored)) => {
+                    if stored.vcs() == self.tool() {
+                        seen.insert(entry.name.clone());
+                    }
                     listing.sources.insert(
                         stored.sandbox.name.clone(),
                         source_state(&stored, None).to_string(),
@@ -1039,11 +1041,15 @@ impl Sandboxes {
                     listing.sandboxes.push(stored.sandbox);
                 }
                 Ok(LoadedSandbox::Corrupt { path, reason }) => {
+                    seen.insert(entry.name.clone());
                     listing
                         .corrupt
                         .push(format!("{}: {reason} ({})", entry.name, path.display()));
                 }
-                Err(error) => listing.corrupt.push(format!("{}: {error}", entry.name)),
+                Err(error) => {
+                    seen.insert(entry.name.clone());
+                    listing.corrupt.push(format!("{}: {error}", entry.name));
+                }
             }
         }
 
@@ -5205,6 +5211,23 @@ mod seam_tests {
                 assert_eq!(listing.sources.get(name).map(String::as_str), Some("clean"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_cross_tool_record_does_not_hide_a_current_tool_orphan() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(TestVcs::new().with_sandboxes(&["demo", "git-only"]));
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs);
+        sandboxes.create("demo").await.expect("create");
+        let mut stored = current_record(records.path(), "demo");
+        stored.vcs = Some("jj".to_string());
+        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("store");
+
+        let listing = sandboxes.list().expect("list");
+        assert_eq!(listing.sandboxes.len(), 1, "every record remains listed");
+        assert_eq!(listing.sandboxes[0].name, "demo");
+        assert_eq!(listing.orphans, vec!["demo", "git-only"]);
     }
 
     #[tokio::test]
