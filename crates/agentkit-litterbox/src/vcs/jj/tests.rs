@@ -692,7 +692,7 @@ fn finish_returns_raced_and_keeps_staging_when_the_shared_ref_moves() {
     assert!(
         super::ops::workspaces(&runner(), &vcs.root)
             .expect("workspaces")
-            .contains(&super::staging_name("demo"))
+            .contains(&super::workspaces::staging_name("demo"))
     );
 }
 
@@ -1740,7 +1740,7 @@ fn staging_matches_merge_tree_and_discards() {
     let removed = vcs.stage(&workspace).expect("stage again");
     std::fs::remove_dir_all(&removed.path).expect("remove the staging directory");
     let registrations = super::ops::workspaces(&runner(), &vcs.root).expect("workspaces");
-    assert!(registrations.contains(&super::staging_name("demo")));
+    assert!(registrations.contains(&super::workspaces::staging_name("demo")));
     let recovered = vcs
         .stage(&workspace)
         .expect("a removed staging directory is forgotten before staging");
@@ -1796,7 +1796,7 @@ fn prune_removes_staging_that_outlived_its_sandbox() {
 
     assert!(!staged.path.exists());
     let registrations = super::ops::workspaces(&runner(), &vcs.root).expect("workspaces");
-    assert!(!registrations.contains(&super::staging_name("demo")));
+    assert!(!registrations.contains(&super::workspaces::staging_name("demo")));
     assert!(vcs.root.join(".jj").is_dir(), "the other sandbox remains");
     assert!(vcs.workspace("other").is_dir());
 }
