@@ -1,6 +1,7 @@
 use std::ops::Deref;
 
 use crate::metadata_store::StoredSandbox;
+use crate::orchestrator::outcome::SourceStatusKind;
 use crate::vcs::{Report as VcsReport, Revision};
 
 /// A host-side divergence report with the facts owned by the sandbox record.
@@ -10,7 +11,7 @@ pub struct Report {
     #[serde(flatten)]
     vcs: VcsReport,
     /// `clean`, `diverged` or `resolving`, from the stored record and conflicts.
-    pub state: String,
+    pub state: SourceStatusKind,
     /// The recorded sandbox revision when a resolution is open.
     pub ours: Option<Revision>,
 }
@@ -27,19 +28,16 @@ impl Deref for Report {
 ///
 /// `None` keeps the result record-only. A resolution takes precedence over a
 /// held merge or observed conflict; either divergent condition precedes clean.
-pub(super) fn source_state(stored: &StoredSandbox, conflicted: Option<bool>) -> &'static str {
-    if stored.resolution.is_some() {
-        "resolving"
-    } else if stored.merge.is_some() || stored.restore.is_some() || conflicted.unwrap_or(false) {
-        "diverged"
-    } else {
-        "clean"
-    }
+pub(super) fn source_state(stored: &StoredSandbox, conflicted: Option<bool>) -> SourceStatusKind {
+    SourceStatusKind::from_facts(
+        stored.resolution.is_some(),
+        stored.merge.is_some() || stored.restore.is_some() || conflicted.unwrap_or(false),
+    )
 }
 
 /// Add the status fields that belong to the record, not the VCS.
 pub(super) fn finalize_report(report: VcsReport, stored: &StoredSandbox) -> Report {
-    let state = source_state(stored, Some(!report.conflicts.is_empty())).to_string();
+    let state = source_state(stored, Some(!report.conflicts.is_empty()));
     let ours = stored
         .resolution
         .as_ref()

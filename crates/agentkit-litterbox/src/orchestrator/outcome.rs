@@ -49,6 +49,47 @@ impl From<&Conflict> for ConflictView {
     }
 }
 
+/// The source-state vocabulary shared by runtime and stored-record views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SourceStatusKind {
+    Clean,
+    Diverged,
+    Resolving,
+}
+
+impl SourceStatusKind {
+    pub fn from_facts(resolving: bool, diverged: bool) -> Self {
+        if resolving {
+            Self::Resolving
+        } else if diverged {
+            Self::Diverged
+        } else {
+            Self::Clean
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Diverged => "diverged",
+            Self::Resolving => "resolving",
+        }
+    }
+}
+
+impl std::fmt::Display for SourceStatusKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<&str> for SourceStatusKind {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 /// The source state a status call reports.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SourceStatus {
@@ -65,7 +106,7 @@ pub struct SourceStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ours: Option<String>,
     /// `clean`, `diverged` or `resolving`.
-    pub state: String,
+    pub state: SourceStatusKind,
     /// Why the source state is not `clean`, when it is not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -93,7 +134,7 @@ pub struct ResolutionView {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct WorkspaceBlock {
     /// `clean`, `diverged` or `resolving`.
-    pub state: String,
+    pub state: SourceStatusKind,
     /// Why the branch is held, when it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -339,7 +380,7 @@ pub struct Deletion {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{ConflictView, SourceStatus, WorkspaceBlock};
+    use super::{ConflictView, SourceStatus, SourceStatusKind, WorkspaceBlock};
     use crate::vcs::Conflict;
 
     fn block(
@@ -349,7 +390,7 @@ mod tests {
         next: Option<&str>,
     ) -> WorkspaceBlock {
         WorkspaceBlock {
-            state: state.to_string(),
+            state: SourceStatusKind::from_facts(state == "resolving", state == "diverged"),
             reason: reason.map(str::to_string),
             synced: "s".to_string(),
             branch: "b".to_string(),
@@ -402,7 +443,7 @@ mod tests {
             branch: "branch".to_string(),
             sandbox: Some("sandbox".to_string()),
             ours: None,
-            state: "diverged".to_string(),
+            state: SourceStatusKind::Diverged,
             reason: Some("shared branch is conflicted".to_string()),
             next: Some("resolve".to_string()),
             resolution: false,
@@ -430,7 +471,7 @@ mod tests {
             branch: "branch".to_string(),
             sandbox: None,
             ours: Some("ours".to_string()),
-            state: "resolving".to_string(),
+            state: SourceStatusKind::Resolving,
             reason: None,
             next: Some("recover".to_string()),
             resolution: true,
@@ -453,7 +494,7 @@ mod tests {
             branch: "b".to_string(),
             sandbox: None,
             ours: None,
-            state: "resolving".to_string(),
+            state: SourceStatusKind::Resolving,
             reason: None,
             next: None,
             resolution: true,
