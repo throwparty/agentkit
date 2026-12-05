@@ -61,6 +61,7 @@ pub fn mcp_section() -> String {
     let mut section = String::new();
     section.push_str(HEADER);
     section.push_str(STATES);
+    section.push_str(WORKSPACE_BLOCK);
     section.push_str(
         "\n### Tools by compute state\n\n\
          | Tool | `active` | `paused` | `missing` |\n\
@@ -107,6 +108,22 @@ branch advance is held because the branch moved under unsaved work or the shared
 carries a conflict. `resolving` means a `sandbox-reconcile` resolution is open.\n\
 Neither source state refuses a tool: only the branch advance waits.\n";
 
+const WORKSPACE_BLOCK: &str = "\n### Workspace blocks\n\n\
+Single-sandbox tools append a `workspace` block to successful results. This includes\n\
+`sandbox-create`, `sandbox-ports`, `sandbox-status`, `sandbox-reconcile`, command tools,\n\
+and `read` with `side`. The block has these fields:\n\n\
+| Field | Meaning |\n\
+| --- | --- |\n\
+| `state` | `clean`, `diverged` or `resolving`. |\n\
+| `reason` | Why the branch is held. Omitted when `state` is `clean`. |\n\
+| `synced` | The revision both sides last agreed on. |\n\
+| `branch` | The shared branch tip. |\n\
+| `sandbox` | The sandbox revision. Omitted when no sandbox ref exists, never an empty string. |\n\
+| `conflicts` | Conflicted paths with `path`, `hunks`, `sides` and `base`. |\n\
+| `next` | The next recovery or resolution action, when one is needed. |\n\
+| `resolution` | The open resolution's `synced`, `conflicts` and `next`. Omitted when none is open. |\n\
+| `dropped` | The sandbox tip an adoption dropped. Omitted when no tip was dropped. |\n";
+
 const LINK: &str = "\nSee [Sandbox lifecycle](../lifecycle) for the state diagram, the failure classes and \
                     how to recover a missing sandbox.\n";
 
@@ -141,6 +158,34 @@ mod tests {
         ] {
             assert!(section.contains(flag), "missing {flag} in {section}");
         }
+    }
+
+    #[test]
+    fn the_mcp_section_documents_workspace_blocks() {
+        let section = mcp_section();
+        assert!(section.contains("### Workspace blocks"), "{section}");
+        for field in [
+            "`state`",
+            "`reason`",
+            "`synced`",
+            "`branch`",
+            "`sandbox`",
+            "`conflicts`",
+            "`next`",
+            "`resolution`",
+            "`dropped`",
+        ] {
+            assert!(section.contains(field), "missing {field} in {section}");
+        }
+        for tool in [
+            "sandbox-create",
+            "sandbox-ports",
+            "sandbox-status",
+            "sandbox-reconcile",
+        ] {
+            assert!(section.contains(tool), "missing {tool} in {section}");
+        }
+        assert!(section.contains("read` with `side`"), "{section}");
     }
 
     #[test]
