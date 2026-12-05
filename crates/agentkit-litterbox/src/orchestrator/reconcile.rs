@@ -1202,6 +1202,8 @@ mod tests {
         std::fs::write(root.join("directory"), "not a directory").expect("file collision");
         std::fs::write(incoming.join("link-to-file"), "new regular").expect("new regular");
         std::fs::write(incoming.join("directory/child.txt"), "child").expect("child");
+        std::fs::write(incoming.join(".litterbox-incoming-config"), "target content")
+            .expect("staging lookalike");
         let outside = tempfile::NamedTempFile::new().expect("outside");
         std::fs::write(outside.path(), "outside").expect("outside content");
         let outside_dir = tempfile::TempDir::new().expect("outside directory");
@@ -1281,6 +1283,11 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("directory/child.txt")).expect("directory child"),
             "child"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(".litterbox-incoming-config"))
+                .expect("a target entry with the staging prefix survives"),
+            "target content"
         );
         assert_eq!(
             std::fs::metadata(root).expect("root").permissions().mode() & 0o777,

@@ -75,9 +75,6 @@ for entry in "$incoming"/* "$incoming"/.[!.]* "$incoming"/..?*; do
     fi
 done
 
-# An earlier attempt may have left its staging directory behind.
-for stale in .litterbox-incoming-*; do
-    if [ -e "$stale" ] || [ -L "$stale" ]; then
-        rm -rf -- "$stale"
-    fi
-done
+# Remove only this run's staging directory. A matching name in the target
+# tree is workspace content, not ours to delete.
+rm -rf -- "$incoming"
