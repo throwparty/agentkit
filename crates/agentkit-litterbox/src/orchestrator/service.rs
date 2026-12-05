@@ -326,6 +326,7 @@ impl Sandboxes {
             },
         };
 
+        workspace.validate()?;
         let request = CreateRequest {
             name: name.to_string(),
             project_slug: self.project_slug.clone(),
@@ -602,6 +603,7 @@ impl Sandboxes {
             }
         };
 
+        created.validate()?;
         let provision = self.resolve_provision(&name, selected).await?;
         let request = CreateRequest {
             name: name.to_string(),
