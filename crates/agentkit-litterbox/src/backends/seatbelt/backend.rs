@@ -874,7 +874,7 @@ impl Backend for SeatbeltBackend {
         source: &'a Path,
         destination: &'a str,
     ) -> BoxFuture<'a, Result<(), Error>> {
-        let payload = match Payload::from_record(sandbox) {
+        let payload = match Payload::from_record(sandbox).and_then(Payload::for_transfer) {
             Ok(payload) => payload,
             Err(error) => return Box::pin(async move { Err(error) }),
         };
@@ -897,7 +897,7 @@ impl Backend for SeatbeltBackend {
         destination: &'a Path,
         selector: Option<std::sync::Arc<dyn crate::sandbox::contract::SnapshotSelector>>,
     ) -> BoxFuture<'a, Result<(), Error>> {
-        let payload = match Payload::from_record(sandbox) {
+        let payload = match Payload::from_record(sandbox).and_then(Payload::for_transfer) {
             Ok(payload) => payload,
             Err(error) => return Box::pin(async move { Err(error) }),
         };
