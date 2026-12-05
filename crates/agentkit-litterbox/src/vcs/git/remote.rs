@@ -283,17 +283,13 @@ mod tests {
             .flatten()
             .map(str::to_string)
             .collect();
-        assert!(
-            specs
-                .iter()
-                .any(|spec| spec == "+refs/heads/litterbox/*:refs/remotes/litterbox/*"),
-            "{specs:?}"
-        );
-        assert!(
-            specs
-                .iter()
-                .any(|spec| spec.contains("refs/litterbox/workspaces/*")),
-            "{specs:?}"
+        assert_eq!(
+            specs,
+            vec![
+                "+refs/heads/litterbox/*:refs/remotes/litterbox/*".to_string(),
+                "+refs/litterbox/workspaces/*:refs/remotes/litterbox/workspaces/*".to_string(),
+            ],
+            "the stale broad refspec is removed"
         );
     }
 
