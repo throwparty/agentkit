@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::metadata_store::{self, RestorePhase, StoredRestore, StoredSandbox};
-use crate::orchestrator::error::contract_error;
+use crate::orchestrator::error::{contract_error, pending_restore_error};
 use crate::orchestrator::history::{RestoreFlags, WorkspaceOutcome};
 use crate::orchestrator::reconcile::Reconciler;
 use crate::orchestrator::source::{Merge, Workspace as WorkspaceAxis};
@@ -276,17 +276,6 @@ impl<'a> Restorer<'a> {
         updated.resolution = None;
         updated.restore = None;
         metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)
-    }
-}
-
-/// Explain how to finish an interrupted restore before starting another.
-pub(crate) fn pending_restore_error(name: &str, pending: &StoredRestore) -> Error {
-    Error::Denied {
-        operation: "restore".to_string(),
-        reason: format!(
-            "restore of '{name}' to {} is incomplete; rerun `litterbox restore {name} {}` to finish it before other sandbox work",
-            pending.target, pending.requested
-        ),
     }
 }
 

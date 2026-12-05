@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use crate::orchestrator::reconcile::Reconciled;
 use crate::orchestrator::source::SourceState;
 use crate::sandbox::contract::{Inspection, SandboxStatus};
 use crate::vcs::{Conflict, Revision};
@@ -181,6 +180,17 @@ impl WorkspaceBlock {
             dropped: None,
         }
     }
+}
+
+/// What one reconciliation plan achieved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reconciled {
+    /// The state after the plan ran.
+    pub(crate) state: SourceState,
+    /// The sandbox tip adoption dropped, when it dropped one.
+    pub(crate) dropped: Option<Revision>,
+    /// The model-facing block for this operation.
+    pub(crate) block: WorkspaceBlock,
 }
 
 /// One operation's result, plus the repair it performed on the way.
