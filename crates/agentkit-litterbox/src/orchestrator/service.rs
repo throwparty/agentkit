@@ -7,7 +7,7 @@ use crate::backends;
 use crate::config::Config;
 use crate::domain::SandboxError;
 use crate::metadata_store::{self, LoadedSandbox, StoredSandbox};
-use crate::orchestrator::error::contract_error;
+use crate::orchestrator::error::{contract_error, pending_restore_error};
 use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags};
 use crate::orchestrator::lock;
 use crate::orchestrator::outcome::{
@@ -22,7 +22,7 @@ use crate::orchestrator::report::{finalize_report, source_state};
 use crate::orchestrator::resolve::{
     Resolved, Resolver, refuse_while_publishing, require_cas_facts,
 };
-use crate::orchestrator::restore::{Restorer, pending_restore_error};
+use crate::orchestrator::restore::Restorer;
 use crate::orchestrator::source::Action;
 use crate::provision::StepOutcome;
 use crate::provision::kind::KindDescription;
@@ -5427,8 +5427,10 @@ mod seam_tests {
         let calls = crate::testing::CallLog::default();
         let backend = Arc::new(TestBackend::new().with_call_log(calls.clone()));
         let vcs = Arc::new(TestVcs::new().with_call_log(calls.clone()));
+        // Give unrelated acquisitions a short budget under parallel test load;
+        // only the explicitly held alpha lock should time out.
         let sandboxes = orchestrator_vcs(records.path(), backend, vcs)
-            .with_lock_policy(test_lock_policy(std::time::Duration::ZERO));
+            .with_lock_policy(test_lock_policy(std::time::Duration::from_millis(50)));
         for name in ["zeta", "alpha", "middle"] {
             sandboxes.create(name).await.expect("create");
         }
@@ -5439,8 +5441,8 @@ mod seam_tests {
 
         let summary = sandboxes.pause_listed().await.expect("bulk pause");
 
-        assert_eq!(summary.paused, 2);
-        assert_eq!(summary.skipped, 0);
+        assert_eq!(summary.paused, 2, "{summary:?}");
+        assert_eq!(summary.skipped, 0, "{summary:?}");
         assert_eq!(summary.failures.len(), 1, "{summary:?}");
         assert!(summary.failures[0].contains("alpha"), "{summary:?}");
         assert!(summary.failures[0].contains("timed out"), "{summary:?}");
