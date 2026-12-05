@@ -1262,7 +1262,7 @@ fn ensure_refs_migrates_the_saved_ref_from_the_working_copy() {
     let root = data.path().join("clone");
     let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
     let workspace = vcs.prepare("demo").expect("prepare").workspace;
-    let saved_ref = super::sandbox_ref("demo");
+    let saved_ref = super::refs::sandbox_ref("demo");
     let working = vcs.working_copy_tip(&workspace).expect("working copy");
     super::ops::git(&runner(), &root, &["update-ref", "-d", &saved_ref])
         .expect("delete the saved ref");
@@ -1285,8 +1285,8 @@ fn the_previous_saved_ref_layout_migrates_to_workspaces() {
     let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
     let workspace = vcs.prepare("demo").expect("prepare").workspace;
     let saved = vcs.sandbox_tip(&workspace).expect("saved");
-    let current = super::sandbox_ref("demo");
-    let legacy = super::legacy_sandbox_ref("demo");
+    let current = super::refs::sandbox_ref("demo");
+    let legacy = super::refs::legacy_sandbox_ref("demo");
     super::ops::git(&runner(), &root, &["update-ref", &legacy, saved.as_str()])
         .expect("write the legacy ref");
     super::ops::git(&runner(), &root, &["update-ref", "-d", &current])
@@ -1502,7 +1502,7 @@ fn prepare_rolls_back_every_partial_creation_step() {
                 "git",
                 vec![
                     "update-ref".to_string(),
-                    super::synced_ref("demo"),
+                    super::refs::synced_ref("demo"),
                     base.clone(),
                 ],
             ),
@@ -1510,7 +1510,7 @@ fn prepare_rolls_back_every_partial_creation_step() {
                 "git",
                 vec![
                     "update-ref".to_string(),
-                    super::sandbox_ref("demo"),
+                    super::refs::sandbox_ref("demo"),
                     base.clone(),
                 ],
             ),
@@ -1531,9 +1531,9 @@ fn prepare_rolls_back_every_partial_creation_step() {
             "{step}: workspace registration removed"
         );
         for reference in [
-            format!("refs/heads/{}", super::branch_name("demo")),
-            super::synced_ref("demo"),
-            super::sandbox_ref("demo"),
+            format!("refs/heads/{}", super::refs::branch_name("demo")),
+            super::refs::synced_ref("demo"),
+            super::refs::sandbox_ref("demo"),
         ] {
             assert!(
                 super::ops::git(&runner(), &root, &["rev-parse", "--verify", &reference])
