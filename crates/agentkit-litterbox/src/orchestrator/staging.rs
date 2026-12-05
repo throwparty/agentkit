@@ -18,13 +18,8 @@ impl FileLock {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(SandboxError::Io)?;
         }
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)
-            .map_err(SandboxError::Io)?;
-        file.lock().map_err(SandboxError::Io)?;
+        let file =
+            crate::process::lock_file(path, Duration::from_secs(30)).map_err(SandboxError::Io)?;
         Ok(Self(file))
     }
 
@@ -111,13 +106,8 @@ impl Sandboxes {
         if let Some(parent) = owner_path.parent() {
             std::fs::create_dir_all(parent).map_err(SandboxError::Io)?;
         }
-        let owner = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&owner_path)
+        let owner = crate::process::lock_file(&owner_path, Duration::from_secs(30))
             .map_err(SandboxError::Io)?;
-        owner.lock().map_err(SandboxError::Io)?;
         Ok(StagedWorkspace {
             directory,
             owner_path,

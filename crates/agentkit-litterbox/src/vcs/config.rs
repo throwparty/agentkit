@@ -36,12 +36,7 @@ pub(crate) fn replace_locked<E: From<std::io::Error>>(
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(lock_path)?;
-    file.lock()?;
+    let file = crate::process::lock_file(lock_path, std::time::Duration::from_secs(30))?;
     let _lock = Lock(file);
 
     if policy == ReplacePolicy::IfChanged

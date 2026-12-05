@@ -15,7 +15,7 @@ pub use config::JjVcsConfig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::domain::SandboxError;
 use crate::process::{CommandRunner, SystemRunner};
@@ -215,11 +215,34 @@ impl JjVcs {
     }
 
     fn lock(&self) -> Result<Guard<'_>, Error> {
-        let local = self
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let file = clone::lock(&self.root)?;
+        self.lock_with_budget(Duration::from_secs(30))
+    }
+
+    fn lock_with_budget(&self, timeout: Duration) -> Result<Guard<'_>, Error> {
+        let deadline = Instant::now() + timeout;
+        let local = loop {
+            match self.lock.try_lock() {
+                Ok(local) => break local,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(Error::Backend {
+                            operation: "lock the jj clone".to_string(),
+                            message: format!(
+                                "timed out waiting for the local clone lock at {}",
+                                self.root.display()
+                            ),
+                        });
+                    }
+                    std::thread::sleep(std::cmp::min(Duration::from_millis(10), deadline - now));
+                }
+            }
+        };
+        let file = clone::lock_with_timeout(
+            &self.root,
+            deadline.saturating_duration_since(Instant::now()),
+        )?;
         Ok(Guard {
             _local: local,
             _file: file,
@@ -1554,6 +1577,26 @@ mod tests {
         git(dir.path(), &["add", "."]);
         git(dir.path(), &["commit", "-qm", "init"]);
         dir
+    }
+
+    #[test]
+    fn the_local_clone_lock_has_a_budget() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let vcs =
+            JjVcs::open_at(data.path().join("clone"), host.path().to_path_buf()).expect("backend");
+        let _held = vcs.lock.lock().expect("local lock");
+
+        let error = match vcs.lock_with_budget(std::time::Duration::ZERO) {
+            Ok(_) => panic!("the held local lock must contend"),
+            Err(error) => error,
+        };
+        match error {
+            crate::vcs::Error::Backend { operation, .. } => {
+                assert_eq!(operation, "lock the jj clone")
+            }
+            other => panic!("unexpected lock error: {other:?}"),
+        }
     }
 
     fn conflicted_vcs() -> (JjVcs, Revision, Revision, TempDir, TempDir) {

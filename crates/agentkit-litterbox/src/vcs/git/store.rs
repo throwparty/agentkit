@@ -24,14 +24,8 @@ impl VcsStore {
             fs::create_dir_all(parent)?;
         }
 
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&lock_path)
+        let file = crate::process::lock_file(&lock_path, std::time::Duration::from_secs(30))
             .map_err(SandboxError::Io)?;
-
-        file.lock().map_err(SandboxError::Io)?;
 
         Ok(CloneLock(file))
     }
