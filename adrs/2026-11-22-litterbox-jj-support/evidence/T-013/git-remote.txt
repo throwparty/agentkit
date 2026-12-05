@@ -1,0 +1,32 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running unittests src/lib.rs (target/debug/deps/agentkit_litterbox-0b44f0045d3a438c)
+
+running 1 test
+test vcs::git::store::tests::remote_mode_operations_use_bare_clone_not_host ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 823 filtered out; finished in 0.03s
+
+     Running unittests src/main.rs (target/debug/deps/agentkit_litterbox-1c79a7c8c0b05aab)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/litterbox-seatbelt-helper/main.rs (target/debug/deps/litterbox_seatbelt_helper-72f66e145e59f2e7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/doctor.rs (target/debug/deps/doctor-120addbd923ee445)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/seatbelt_holder.rs (target/debug/deps/seatbelt_holder-892fec0aa66cf4dc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
