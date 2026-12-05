@@ -353,18 +353,36 @@ fn resolve_masked(workspace: &Path, relative: &Path) -> Result<PathBuf, RenderEr
     match std::fs::canonicalize(&absolute) {
         Ok(resolved) => Ok(resolved),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let parent = absolute.parent().unwrap_or(workspace);
-            match std::fs::canonicalize(parent) {
-                Ok(parent) => Ok(parent.join(
-                    absolute
-                        .file_name()
-                        .map(Path::new)
-                        .unwrap_or_else(|| Path::new("")),
-                )),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(absolute),
-                Err(_) => Err(RenderError::BadPath {
-                    value: absolute.display().to_string(),
-                }),
+            let mut unresolved = absolute.clone();
+            let mut suffix = Vec::new();
+            loop {
+                match std::fs::canonicalize(&unresolved) {
+                    Ok(mut resolved) => {
+                        for component in suffix.iter().rev() {
+                            resolved.push(component);
+                        }
+                        return Ok(resolved);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        let Some(name) = unresolved.file_name() else {
+                            return Err(RenderError::BadPath {
+                                value: absolute.display().to_string(),
+                            });
+                        };
+                        suffix.push(name.to_os_string());
+                        let Some(parent) = unresolved.parent() else {
+                            return Err(RenderError::BadPath {
+                                value: absolute.display().to_string(),
+                            });
+                        };
+                        unresolved = parent.to_path_buf();
+                    }
+                    Err(_) => {
+                        return Err(RenderError::BadPath {
+                            value: absolute.display().to_string(),
+                        });
+                    }
+                }
             }
         }
         Err(_) => Err(RenderError::BadPath {
@@ -634,6 +652,50 @@ mod tests {
                 .iter()
                 .any(|parameter| parameter.value.to_bytes() == target.as_os_str().as_bytes()),
             "the missing masked path is still a deny parameter"
+        );
+    }
+
+    #[test]
+    fn a_symlinked_mask_parent_resolves_to_its_real_target() {
+        let workspace = workspace();
+        let alias = workspace.path().join("alias");
+        std::os::unix::fs::symlink(workspace.path(), &alias).expect("workspace alias");
+        let mut masked = input(&alias);
+        masked.masked_paths = vec![PathBuf::from(".jj")];
+        let rendered = render(&masked).expect("renders");
+
+        let target = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical")
+            .join(".jj");
+        assert!(
+            rendered
+                .parameters
+                .iter()
+                .any(|parameter| parameter.value.to_bytes() == target.as_os_str().as_bytes()),
+            "the deny names the real workspace, not the alias"
+        );
+    }
+
+    #[test]
+    fn a_nested_missing_mask_parent_resolves_through_the_workspace() {
+        let workspace = workspace();
+        let mut masked = input(workspace.path());
+        masked.masked_paths = vec![PathBuf::from("nested/missing/.jj")];
+        let rendered = render(&masked).expect("renders");
+
+        let target = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical")
+            .join("nested/missing/.jj");
+        assert!(
+            rendered
+                .parameters
+                .iter()
+                .any(|parameter| parameter.value.to_bytes() == target.as_os_str().as_bytes()),
+            "the missing suffix is re-appended to the canonical workspace"
         );
     }
 
