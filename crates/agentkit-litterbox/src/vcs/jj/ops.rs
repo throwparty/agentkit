@@ -426,6 +426,68 @@ mod tests {
         assert_eq!(super::parse_version("nonsense"), None);
     }
 
+    struct Scripted(Result<CommandOutput, String>);
+
+    impl CommandRunner for Scripted {
+        fn run(
+            &self,
+            _program: &str,
+            _args: &[String],
+            _env: Option<&std::collections::BTreeMap<String, String>>,
+            _cwd: Option<&Path>,
+        ) -> Result<CommandOutput, String> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn probe_reports_missing_unusable_old_and_malformed_jj_versions() {
+        let cases = vec![
+            (
+                Scripted(Err("jj is not installed".to_string())),
+                "run jj",
+                "not installed",
+            ),
+            (
+                Scripted(Ok(CommandOutput {
+                    status: 1,
+                    ..CommandOutput::default()
+                })),
+                "probe jj",
+                "not usable",
+            ),
+            (
+                Scripted(Ok(CommandOutput {
+                    status: 0,
+                    stdout: b"jj 0.39.9".to_vec(),
+                    ..CommandOutput::default()
+                })),
+                "probe jj",
+                "older than the required 0.40",
+            ),
+            (
+                Scripted(Ok(CommandOutput {
+                    status: 0,
+                    stdout: b"nonsense".to_vec(),
+                    ..CommandOutput::default()
+                })),
+                "probe jj",
+                "could not read the jj version",
+            ),
+        ];
+        for (runner, expected_operation, diagnostic) in cases {
+            let error = super::probe(&runner, Path::new("."))
+                .expect_err("the prerequisite failure is reported");
+            match error {
+                crate::vcs::Error::Backend { operation, message } => {
+                    assert_eq!(operation, expected_operation);
+                    assert!(message.contains(diagnostic), "{message}");
+                }
+                other => panic!("unexpected probe error: {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn the_side_count_parses() {
         assert_eq!(super::sides("2-sided conflict"), 2);
