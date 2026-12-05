@@ -21,7 +21,7 @@ use crate::orchestrator::report::{finalize_report, source_state};
 use crate::orchestrator::resolve::{
     Resolved, Resolver, refuse_while_publishing, require_cas_facts,
 };
-use crate::orchestrator::restore::Restorer;
+use crate::orchestrator::restore::{Restorer, pending_restore_error};
 use crate::orchestrator::source::Action;
 use crate::provision::StepOutcome;
 use crate::provision::kind::KindDescription;
@@ -467,6 +467,9 @@ impl Sandboxes {
     async fn repair_locked(&self, name: &str, selected: &Selected) -> Result<Recovery, Error> {
         let stored = self.stored(name)?;
         let name = stored.sandbox.name.clone();
+        if let Some(pending) = &stored.restore {
+            return Err(pending_restore_error(&name, pending));
+        }
 
         let inspection = selected.core().inspect(&stored.sandbox).await?;
         match inspection.status {
@@ -2540,6 +2543,39 @@ mod seam_tests {
                 .contains(&("workspace".to_string(), "tree".to_string())),
             "cleanup uses the observed workspace tree, not the sandbox commit"
         );
+    }
+
+    #[tokio::test]
+    async fn repair_refuses_a_pending_restore_before_side_effects() {
+        let records = TempDir::new().expect("records");
+        let calls = crate::testing::CallLog::default();
+        let backend = Arc::new(TestBackend::new().with_call_log(calls.clone()));
+        let vcs = Arc::new(TestVcs::new().with_call_log(calls.clone()));
+        let sandboxes = orchestrator_vcs(records.path(), backend.clone(), vcs);
+        sandboxes.create("demo").await.expect("create");
+        backend.mark_missing("demo");
+        let mut stored = current_record(records.path(), "demo");
+        stored.restore = Some(metadata_store::StoredRestore {
+            requested: "1".to_string(),
+            target: "target".to_string(),
+            phase: metadata_store::RestorePhase::Workspace,
+            discard_work: false,
+            discard_resolution: false,
+            workspace: None,
+        });
+        metadata_store::store_sandbox_at(records.path(), "demo", &stored).expect("journal");
+        calls.clear();
+
+        let error = sandboxes
+            .repair_locked("demo", &selected(backend))
+            .await
+            .expect_err("a pending restore owns the next mutation");
+        assert!(matches!(error, Error::Denied { .. }), "{error:?}");
+        assert!(
+            calls.entries().is_empty(),
+            "repair performed no read or write"
+        );
+        assert!(current_record(records.path(), "demo").restore.is_some());
     }
 
     #[tokio::test]
