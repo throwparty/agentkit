@@ -5115,6 +5115,61 @@ mod seam_tests {
     }
 
     #[tokio::test]
+    async fn list_pairs_records_and_branches_without_duplicates() {
+        #[derive(Debug)]
+        struct Case {
+            name: &'static str,
+            branches: Vec<&'static str>,
+            create: bool,
+            records: Vec<&'static str>,
+            orphans: Vec<&'static str>,
+        }
+        for case in [
+            Case {
+                name: "normal",
+                branches: vec!["normal"],
+                create: true,
+                records: vec!["normal"],
+                orphans: vec![],
+            },
+            Case {
+                name: "orphan",
+                branches: vec!["orphan"],
+                create: false,
+                records: vec![],
+                orphans: vec!["orphan"],
+            },
+            Case {
+                name: "missing",
+                branches: vec![],
+                create: true,
+                records: vec!["missing"],
+                orphans: vec![],
+            },
+        ] {
+            let records = TempDir::new().expect("records");
+            let backend = Arc::new(TestBackend::new());
+            let vcs = Arc::new(TestVcs::new().with_sandboxes(&case.branches));
+            let sandboxes = orchestrator_vcs(records.path(), backend, vcs.clone());
+            if case.create {
+                sandboxes.create(case.name).await.expect("create");
+            }
+
+            let listing = sandboxes.list().expect("list");
+            let names: Vec<&str> = listing
+                .sandboxes
+                .iter()
+                .map(|record| record.name.as_str())
+                .collect();
+            assert_eq!(names, case.records, "{case:?}");
+            assert_eq!(listing.orphans, case.orphans, "{case:?}");
+            for name in names {
+                assert_eq!(listing.sources.get(name).map(String::as_str), Some("clean"));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn list_carries_the_source_state_from_the_record() {
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
