@@ -99,6 +99,7 @@ struct State {
     staging: Option<PathBuf>,
     history: Vec<HistoryStep>,
     restored: Vec<(String, String)>,
+    restored_workspaces: Vec<(String, String)>,
 }
 
 impl Default for TestVcs {
@@ -283,6 +284,11 @@ impl TestVcs {
     /// The restores the orchestrator requested, as `(old tip, target)`.
     pub fn restored(&self) -> Vec<(String, String)> {
         self.state().restored.clone()
+    }
+
+    /// The `(branch, revision)` pairs passed to `restore_workspace`.
+    pub fn restored_workspaces(&self) -> Vec<(String, String)> {
+        self.state().restored_workspaces.clone()
     }
 
     /// Configure the tree a revision reports.
@@ -560,6 +566,14 @@ impl Vcs for TestVcs {
                 Ok(root)
             }
         }
+    }
+
+    fn restore_workspace(&self, workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
+        self.state().restored_workspaces.push((
+            workspace.branch().as_str().to_string(),
+            revision.as_str().to_string(),
+        ));
+        Ok(())
     }
 
     fn identity(&self, _workspace: &Workspace) -> Result<TreeId, Error> {
