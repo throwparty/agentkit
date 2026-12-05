@@ -135,7 +135,7 @@ classify asks Vcs::conflicts for the shared branch; a non-empty answer holds at 
 
 Appends the model-facing block to every single-sandbox tool.
 
-success_with_recovery gains a workspace block (state, reason, synced, branch, sandbox, conflicts, next) from the post-plan state. A conflicted tip reports held with reason 'shared branch is conflicted'. FR-012.
+success_with_recovery gains a workspace block (state, reason, synced, branch, sandbox, conflicts, next) from the post-plan state. A conflicted tip reports diverged with reason 'shared branch is conflicted'. FR-012.
 
 
 ### arch-lint
@@ -154,7 +154,7 @@ vcs::jj unit tests cover clone, workspace, bookmark, snapshot and staging agains
 
 ## Data Flow
 
-A tool call. exec, upload, download or snapshot takes the sandbox lock, then the reconciler reads synced, tip and sandbox_tip through JjVcs (jj log -T commit_id and git rev-parse), asks conflicts for the shared branch (jj resolve --list), classifies and plans. Snapshot for jj syncs the sandbox's copy into its workspace under Copied, then jj snapshots the working copy; advance moves the bookmark, which is the branch. A conflicted tip is held at synced and reported as held.
+A tool call. exec, upload, download or snapshot takes the sandbox lock, then the reconciler reads synced, tip and sandbox_tip through JjVcs (jj log -T commit_id and git rev-parse), asks conflicts for the shared branch (jj resolve --list), classifies and plans. Snapshot for jj syncs the sandbox's copy into its workspace under Copied, then jj snapshots the working copy; advance moves the bookmark, which is the branch. A conflicted tip is held at synced and reported as diverged.
 
 The host workflow. report reads the two tips and synced and computes the conflict set with synced as the base. stage adds a workspace at reconcile/<name> and runs jj new <synced> then jj restore --from <branch> for the theirs side, jj new <synced> then jj restore --from <sandbox> for the ours side, then jj new <theirs'> <ours'>; the conflict materialises there and matches git merge-tree --write-tree --merge-base=<synced>. finish moves the bookmark, and discard_stage forgets the workspace and abandons the duplicated commits. No jj op restore.
 

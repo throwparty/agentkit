@@ -147,12 +147,12 @@ In `orchestrator/reconcile.rs`, ask `Vcs::conflicts` for the shared branch durin
 
 ### T-012: [x] The workspace block
 
-In `src/mcp.rs`, append a `workspace` block (`state`, `reason`, `synced`, `branch`, `sandbox`, `conflicts`, `next`) to every tool that operates on one sandbox, derived from the post-plan state. A conflicted tip reports `held` with reason `shared branch is conflicted`; a `Pending` divergence reports `held` with its own reason.
+In `src/mcp.rs`, append a `workspace` block (`state`, `reason`, `synced`, `branch`, `sandbox`, `conflicts`, `next`) to every tool that operates on one sandbox, derived from the post-plan state. A conflicted tip reports `diverged` with reason `shared branch is conflicted`; a `Pending` divergence reports `diverged` with its own reason.
 
 
 | Field | Value |
 |-------|-------|
-| Success Criteria | Every single-sandbox tool returns the block; a test asserts the block shape and the two `held` reasons. |
+| Success Criteria | Every single-sandbox tool returns the block; a test asserts the block shape and the two `diverged` reasons. |
 | Complexity | 🟡 Medium |
 | Effort | 2-3h |
 | Depends On | T-011 |

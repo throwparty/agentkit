@@ -109,7 +109,7 @@ When the shared-branch revision carries conflicts the sandbox adopts nothing. On
 
 ### FR-012: The workspace block
 
-Every MCP tool that operates on one sandbox appends a `workspace` block to its result, as `success_with_recovery` appends the recovery block (`mcp.rs:631-641`). The block carries `state` (`clean` or `held`), `reason`, `synced`, `branch`, `sandbox`, `conflicts` and `next`. A held conflicted tip reports `held`, reason `shared branch is conflicted`, the synced revision, the shared-branch tip, the conflicted paths and the next step the user takes. A divergence the record holds (`Merge::Pending`) reports `held` with its own reason. The block writes nothing and is derived from the operation's post-plan state.
+Every MCP tool that operates on one sandbox appends a `workspace` block to its result, as `success_with_recovery` appends the recovery block (`mcp.rs:631-641`). The block carries `state` (`clean`, `diverged` or `resolving`), `reason`, `synced`, `branch`, `sandbox`, `conflicts` and `next`. A held conflicted tip reports `diverged`, reason `shared branch is conflicted`, the synced revision, the shared-branch tip, the conflicted paths and the next step the user takes. A divergence the record holds (`Merge::Pending`) reports `diverged` with its own reason. The block writes nothing and is derived from the operation's post-plan state.
 
 **Slug:** `workspace-block`
 
@@ -185,7 +185,7 @@ The backend uses no network: the clone is local. Source state is read when an op
 
 ### AC-001: A jj sandbox through the workflow
 
-With `[vcs] tool = 'jj'`: create a sandbox; run a tool; snapshot; rewrite the shared bookmark with a tree-identical rewrite and see adoption with no new commit; rewrite its content while the workspace is clean and see the new content; edit the sandbox and rewrite the content and see the hold with the bookmark unchanged and a `held` block; stage; resolve in the staging workspace and commit; finish; see the bookmark moved and the next operation adopt; stage again, discard, and see the bookmark untouched.
+With `[vcs] tool = 'jj'`: create a sandbox; run a tool; snapshot; rewrite the shared bookmark with a tree-identical rewrite and see adoption with no new commit; rewrite its content while the workspace is clean and see the new content; edit the sandbox and rewrite the content and see the hold with the bookmark unchanged and a `diverged` block; stage; resolve in the staging workspace and commit; finish; see the bookmark moved and the next operation adopt; stage again, discard, and see the bookmark untouched.
 
 **Slug:** `jj-workflow`
 
@@ -197,7 +197,7 @@ Across AC-001, after every step `conflicts` on the sandbox branch is empty, the 
 
 ### AC-003: A conflicted tip is held
 
-Point the shared bookmark at a conflicted revision. The next operation adopts nothing, the sandbox stays on `synced`, a tool still runs, and the workspace block reports `held` with reason `shared branch is conflicted` and the conflicted paths.
+Point the shared bookmark at a conflicted revision. The next operation adopts nothing, the sandbox stays on `synced`, a tool still runs, and the workspace block reports `diverged` with reason `shared branch is conflicted` and the conflicted paths.
 
 **Slug:** `conflicted-tip-held`
 
