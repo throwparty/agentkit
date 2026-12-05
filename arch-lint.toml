@@ -69,7 +69,19 @@ to = [
   "litterbox-shared",
   "litterbox-vcs",
   "litterbox-vcs-git-common",
-  "litterbox-process"
+  "litterbox-process",
+  "litterbox-jj-backend",
+  "litterbox-jj-bookmarks",
+  "litterbox-jj-clone",
+  "litterbox-jj-conflicts",
+  "litterbox-jj-history",
+  "litterbox-jj-materialise",
+  "litterbox-jj-ops",
+  "litterbox-jj-refs",
+  "litterbox-jj-restore",
+  "litterbox-jj-tree",
+  "litterbox-jj-vcs",
+  "litterbox-jj-workspaces"
 ]
 doc = "adrs/2026-11-22-litterbox-jj-support"
 
@@ -363,6 +375,52 @@ to = ["litterbox-vcs-git", "litterbox-vcs-jj"]
 message = "the Git common module is a storage primitive; the Git backend imports it, never the reverse."
 
 [[deny-scope-dep]]
+from = "litterbox-compose"
+to = [
+  "litterbox-jj-bookmarks",
+  "litterbox-jj-clone",
+  "litterbox-jj-conflicts",
+  "litterbox-jj-history",
+  "litterbox-jj-materialise",
+  "litterbox-jj-ops",
+  "litterbox-jj-refs",
+  "litterbox-jj-restore",
+  "litterbox-jj-tree",
+  "litterbox-jj-workspaces"
+]
+message = "the jj facade is the only jj surface; composition names JjVcs, never a concern module."
+
+[[deny-scope-dep]]
+from = "litterbox-jj-ops"
+to = [
+  "litterbox-jj-backend",
+  "litterbox-jj-bookmarks",
+  "litterbox-jj-clone",
+  "litterbox-jj-conflicts",
+  "litterbox-jj-history",
+  "litterbox-jj-materialise",
+  "litterbox-jj-refs",
+  "litterbox-jj-restore",
+  "litterbox-jj-tree",
+  "litterbox-jj-vcs",
+  "litterbox-jj-workspaces"
+]
+message = "ops is the command primitive every jj concern uses; it never names a concern."
+
+[[independent]]
+name = "jj-concerns"
+scopes = [
+  "litterbox-jj-bookmarks",
+  "litterbox-jj-conflicts",
+  "litterbox-jj-history",
+  "litterbox-jj-materialise",
+  "litterbox-jj-refs",
+  "litterbox-jj-restore",
+  "litterbox-jj-tree",
+  "litterbox-jj-workspaces"
+]
+
+[[deny-scope-dep]]
 from = "litterbox-provision"
 to = [
   "litterbox-backend-docker",
@@ -632,6 +690,57 @@ paths = ["crates/agentkit-litterbox/src/vcs/git/**"]
 [[scopes]]
 name = "litterbox-vcs-jj"
 paths = ["crates/agentkit-litterbox/src/vcs/jj/**"]
+
+# The jj backend's own concerns. `JjVcs` and the trait implementation live in
+# mod.rs; every other file is reached through it.
+
+[[scopes]]
+name = "litterbox-jj-backend"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/backend.rs"]
+
+[[scopes]]
+name = "litterbox-jj-bookmarks"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/bookmarks.rs"]
+
+[[scopes]]
+name = "litterbox-jj-clone"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/clone.rs"]
+
+[[scopes]]
+name = "litterbox-jj-conflicts"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/conflicts.rs"]
+
+[[scopes]]
+name = "litterbox-jj-history"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/history.rs"]
+
+[[scopes]]
+name = "litterbox-jj-materialise"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/materialise.rs"]
+
+[[scopes]]
+name = "litterbox-jj-ops"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/ops.rs"]
+
+[[scopes]]
+name = "litterbox-jj-refs"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/refs.rs"]
+
+[[scopes]]
+name = "litterbox-jj-restore"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/restore.rs"]
+
+[[scopes]]
+name = "litterbox-jj-tree"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/tree.rs"]
+
+[[scopes]]
+name = "litterbox-jj-vcs"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/vcs.rs"]
+
+[[scopes]]
+name = "litterbox-jj-workspaces"
+paths = ["crates/agentkit-litterbox/src/vcs/jj/workspaces.rs"]
 
 [[scopes]]
 name = "litterbox-compose"
