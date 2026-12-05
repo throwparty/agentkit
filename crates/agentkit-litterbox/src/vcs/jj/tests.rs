@@ -1901,3 +1901,28 @@ fn expose_refuses_a_remote_that_is_not_litterboxs() {
         .expect_err("a user's remote is not ours");
     assert!(error.to_string().contains("cannot override"), "{error}");
 }
+
+#[cfg(unix)]
+#[test]
+fn copying_a_tree_replaces_a_symlinked_destination_directory() {
+    let outside = TempDir::new().expect("outside");
+    std::fs::create_dir_all(outside.path().join("nested")).expect("outside nested");
+    std::fs::write(outside.path().join("nested/file.txt"), "outside").expect("outside file");
+    let from = TempDir::new().expect("from");
+    std::fs::create_dir_all(from.path().join("sub/nested")).expect("source nested");
+    std::fs::write(from.path().join("sub/nested/file.txt"), "inside").expect("source file");
+    let to = TempDir::new().expect("to");
+    std::os::unix::fs::symlink(outside.path(), to.path().join("sub")).expect("linked destination");
+
+    super::tree::copy_tree(from.path(), to.path()).expect("copy");
+
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("nested/file.txt")).expect("outside intact"),
+        "outside",
+        "a link in the destination never carries a write outside the tree"
+    );
+    assert_eq!(
+        std::fs::read_to_string(to.path().join("sub/nested/file.txt")).expect("copied file"),
+        "inside"
+    );
+}

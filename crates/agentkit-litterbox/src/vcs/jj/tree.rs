@@ -199,21 +199,28 @@ pub(super) fn copy_tree(from: &Path, to: &Path) -> Result<(), Error> {
             std::fs::remove_file(path).map_err(Error::Io)
         }
     }
-    fn ensure_directory(path: &Path) -> Result<(), Error> {
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
-            Ok(_) => {
-                remove_entry(path)?;
-                std::fs::create_dir(path).map_err(Error::Io)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if let Some(parent) = path.parent() {
-                    ensure_directory(parent)?;
+    /// Create `relative` beneath `root`, replacing links in any component.
+    ///
+    /// `symlink_metadata` does not follow the final component but does follow
+    /// intermediate ones, so a link at any depth would carry a later create
+    /// outside the workspace. Walk from the trusted root instead.
+    fn ensure_directory(root: &Path, relative: &Path) -> Result<(), Error> {
+        let mut path = root.to_path_buf();
+        for component in relative.components() {
+            path.push(component);
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+                Ok(_) => {
+                    remove_entry(&path)?;
+                    std::fs::create_dir(&path).map_err(Error::Io)?;
                 }
-                std::fs::create_dir(path).map_err(Error::Io)
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::create_dir(&path).map_err(Error::Io)?;
+                }
+                Err(error) => return Err(Error::Io(error)),
             }
-            Err(error) => Err(Error::Io(error)),
         }
+        Ok(())
     }
 
     let mut files = Vec::new();
@@ -222,8 +229,8 @@ pub(super) fn copy_tree(from: &Path, to: &Path) -> Result<(), Error> {
         files.iter().map(|(_, rel)| rel.clone()).collect();
     for (source, rel) in &files {
         let target = to.join(rel);
-        if let Some(parent) = target.parent() {
-            ensure_directory(parent)?;
+        if let Some(parent) = rel.parent() {
+            ensure_directory(to, parent)?;
         }
         let metadata = std::fs::symlink_metadata(source).map_err(Error::Io)?;
         // Replace whatever the destination holds. A pre-existing link would
