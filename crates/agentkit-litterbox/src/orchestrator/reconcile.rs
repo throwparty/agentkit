@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 use crate::metadata_store::{self, StoredMerge, StoredSandbox};
-use crate::orchestrator::outcome::{ConflictView, ResolutionView, SourceStatus, WorkspaceBlock};
+use crate::orchestrator::outcome::{
+    ConflictView, ResolutionView, SourceStatus, SourceStatusKind, WorkspaceBlock,
+};
 use crate::orchestrator::restore::pending_restore_error;
 use crate::orchestrator::service::contract_error;
 use crate::orchestrator::source::{self, Action, Merge, SourceState, Step};
@@ -279,14 +281,7 @@ impl<'a> Reconciler<'a> {
             &conflicted
         };
         let mut block = WorkspaceBlock::from_status(SourceStatus {
-            state: if resolving {
-                "resolving"
-            } else if held {
-                "diverged"
-            } else {
-                "clean"
-            }
-            .to_string(),
+            state: SourceStatusKind::from_facts(resolving, held),
             reason: if resolving {
                 None
             } else if !conflicted.is_empty() {
@@ -967,7 +962,7 @@ mod tests {
                 branch: branch.to_string(),
                 sandbox: Some(sandbox.to_string()),
                 ours: None,
-                state: "clean".to_string(),
+                state: SourceStatusKind::Clean,
                 reason: None,
                 next: None,
                 resolution: false,

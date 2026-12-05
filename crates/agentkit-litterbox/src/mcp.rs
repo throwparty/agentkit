@@ -2292,7 +2292,10 @@ mod tests {
                 branch: "branch".to_string(),
                 sandbox: sandbox.map(str::to_string),
                 ours: resolution.then(|| "ours".to_string()),
-                state: state.to_string(),
+                state: crate::orchestrator::outcome::SourceStatusKind::from_facts(
+                    state == "resolving",
+                    state == "diverged",
+                ),
                 reason: reason.map(str::to_string),
                 next: next.map(str::to_string),
                 resolution,
