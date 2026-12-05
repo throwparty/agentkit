@@ -215,22 +215,27 @@
                 dbus
                 openssl
               ]
-              ++ (with pkgs; [
-                # GUI evaluation inputs (adrs/2026-11-30-rust-ui-framework-eval).
-                wayland
-                wayland-protocols
-                libxkbcommon
-                vulkan-loader
-                mesa
-                fontconfig
-                libxcb
-                xorg.libX11
-                xorg.libXcursor
-                xorg.libXi
-                xorg.libXrandr
-                grim
-                wtype
-              ]);
+              # GUI evaluation inputs (adrs/2026-11-30-rust-ui-framework-eval).
+              # They are Linux-only: their packages are marked unsupported on
+              # Darwin, and a shell that names them fails to evaluate there.
+              ++ pkgs.lib.optionals pkgs.stdenv.isLinux (
+                with pkgs;
+                [
+                  wayland
+                  wayland-protocols
+                  libxkbcommon
+                  vulkan-loader
+                  mesa
+                  fontconfig
+                  libxcb
+                  xorg.libX11
+                  xorg.libXcursor
+                  xorg.libXi
+                  xorg.libXrandr
+                  grim
+                  wtype
+                ]
+              );
               shellHook =
                 let
                   # Embed Nix library paths in RPATH of cargo-built binaries so
@@ -239,17 +244,21 @@
                   # LD_LIBRARY_PATH globally (which breaks system binaries like git).
                   rpathFlags = pkgs.lib.concatMapStringsSep " " (p: "-C link-arg=-Wl,-rpath,${p}") (
                     pkgs.lib.splitString ":" (
-                      pkgs.lib.makeLibraryPath [
-                        dbus
-                        openssl
+                      pkgs.lib.makeLibraryPath (
+                        [
+                          dbus
+                          openssl
+                        ]
                         # GUI evaluation: winit and wgpu load these at runtime.
-                        pkgs.libxkbcommon
-                        pkgs.wayland
-                        pkgs.vulkan-loader
-                        pkgs.mesa
-                        pkgs.fontconfig
-                        pkgs.freetype
-                      ]
+                        ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
+                          pkgs.libxkbcommon
+                          pkgs.wayland
+                          pkgs.vulkan-loader
+                          pkgs.mesa
+                          pkgs.fontconfig
+                          pkgs.freetype
+                        ]
+                      )
                     )
                   );
                 in
