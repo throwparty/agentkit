@@ -7,6 +7,7 @@ use crate::backends;
 use crate::config::Config;
 use crate::domain::SandboxError;
 use crate::metadata_store::{self, LoadedSandbox, StoredSandbox};
+use crate::orchestrator::error::contract_error;
 use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags};
 use crate::orchestrator::lock;
 use crate::orchestrator::outcome::{
@@ -2316,30 +2317,6 @@ impl From<VcsError> for SandboxError {
                 message: other.to_string(),
             },
         }
-    }
-}
-
-pub(crate) fn contract_error(error: VcsError) -> Error {
-    match error {
-        VcsError::Exists { name } => Error::Conflict { name },
-        VcsError::WorkspaceExists { name, path } => Error::WorkspaceConflict { name, path },
-        VcsError::NotFound { name } => Error::NotFound { name },
-        VcsError::Unsupported {
-            operation,
-            backend,
-            primitive,
-            reason,
-            remedy,
-        } => Error::Unsupported {
-            operation,
-            backend,
-            primitive,
-            reason,
-            remedy,
-        },
-        VcsError::Io(source) => Error::failed(source.to_string()),
-        VcsError::Backend { message, .. } => Error::failed(message),
-        VcsError::Raced => Error::failed("the branch moved during the operation".to_string()),
     }
 }
 
