@@ -128,14 +128,21 @@ fn tool_for(
 
 /// Open the bare store as it is, without cloning or attaching it to the host.
 fn open_git_bare_existing(config: &Config, project_slug: &str) -> Result<GitVcs, SandboxError> {
-    let bare = VcsStore::resolve_path(project_slug);
+    open_git_bare_existing_at(config, project_slug, &VcsStore::resolve_path(project_slug))
+}
+
+fn open_git_bare_existing_at(
+    config: &Config,
+    project_slug: &str,
+    bare: &Path,
+) -> Result<GitVcs, SandboxError> {
     if !bare.is_dir() {
         return Err(SandboxError::Config(format!(
             "this project has no sandbox store at '{}' yet; create a sandbox first",
             bare.display()
         )));
     }
-    open_git_bare_at(config, project_slug, &bare)
+    open_git_bare_at(config, project_slug, bare)
 }
 
 fn open_git_bare_at(
@@ -292,7 +299,7 @@ mod tests {
     use crate::sandbox::contract::WorkspaceBinding;
     use crate::sandbox::selected::Selected;
     use crate::testing::TestBackend;
-    use crate::vcs::git::{GitVcs, VcsStore};
+    use crate::vcs::git::GitVcs;
     use crate::vcs::jj::JjVcs;
     use crate::vcs::{Vcs, Workspace};
 
@@ -712,19 +719,19 @@ mod tests {
     #[test]
     fn open_existing_refuses_a_missing_store_without_creating_it() {
         let config = remote_config("compose-existing-missing");
-        let slug = crate::orchestrator::resolve_project_slug(&config).expect("slug");
-        let store = VcsStore::resolve_path(&slug);
-        assert!(!store.exists(), "the test needs an absent store");
+        let store = TempDir::new().expect("store parent");
+        let missing = store.path().join("missing");
 
-        let error = match super::open_existing(config) {
-            Ok(_) => panic!("a missing store must be refused"),
-            Err(error) => error,
-        };
+        let error =
+            match super::open_git_bare_existing_at(&config, "compose-existing-missing", &missing) {
+                Ok(_) => panic!("a missing store must be refused"),
+                Err(error) => error,
+            };
         assert!(
             error.to_string().contains("create a sandbox first"),
             "{error}"
         );
-        assert!(!store.exists(), "opening must not create the store");
+        assert!(!missing.exists(), "opening must not create the store");
     }
 
     #[test]
