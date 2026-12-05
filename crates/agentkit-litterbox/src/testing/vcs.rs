@@ -112,6 +112,7 @@ impl Default for TestVcs {
 pub struct TestVcs {
     state: Mutex<State>,
     calls: CallLog,
+    bound_temp: Arc<tempfile::TempDir>,
 }
 
 impl TestVcs {
@@ -129,6 +130,7 @@ impl TestVcs {
                 ..State::default()
             }),
             calls: CallLog::default(),
+            bound_temp: Arc::new(tempfile::TempDir::new().expect("test bound root")),
         }
     }
 
@@ -557,10 +559,11 @@ impl Vcs for TestVcs {
                 Ok(root)
             }
             None => {
-                // Resolution tests use a bound workspace. The path is opaque to
-                // the double; it only has to exist for the observation step.
-                let root = std::env::temp_dir()
-                    .join("litterbox-test-bound")
+                // Resolution tests use a bound workspace. Keep each test
+                // double's root unique and remove it when the double drops.
+                let root = self
+                    .bound_temp
+                    .path()
                     .join(workspace.branch().as_str().replace('/', "-"));
                 std::fs::create_dir_all(&root)?;
                 Ok(root)
@@ -1027,6 +1030,21 @@ mod tests {
             vcs.snapshots(),
             vec![("litterbox/example".to_string(), "message".to_string())]
         );
+    }
+
+    #[test]
+    fn default_bound_roots_are_unique_and_removed_on_drop() {
+        let workspace = Workspace::from_branch("litterbox/demo");
+        let first = TestVcs::new();
+        let first_root = first.bound_root(&workspace).expect("first root");
+        let second = TestVcs::new();
+        let second_root = second.bound_root(&workspace).expect("second root");
+        assert_ne!(first_root, second_root);
+
+        drop(first);
+        assert!(!first_root.exists());
+        drop(second);
+        assert!(!second_root.exists());
     }
 
     #[test]
