@@ -14,13 +14,19 @@ pub(super) fn preflight(repo: &Repository, branch: &str) -> Result<(), SandboxEr
     // Enumerate every checkout. `repo.path()` from a linked worktree names its
     // private administrative directory, so inspecting it would miss sibling
     // checkouts and the primary one.
-    let output = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(repo.path())
-        .args(["worktree", "list", "--porcelain", "-z"])
-        .output()
-        .map_err(SandboxError::Io)?;
-    if !output.status.success() {
+    let args = vec![
+        "--git-dir".to_string(),
+        repo.path().display().to_string(),
+        "worktree".to_string(),
+        "list".to_string(),
+        "--porcelain".to_string(),
+        "-z".to_string(),
+    ];
+    let output =
+        crate::vcs::git_common::command::run(None, &args).map_err(|message| SandboxError::Vcs {
+            message: format!("could not run git worktree list: {message}"),
+        })?;
+    if !output.success() {
         return Err(SandboxError::Vcs {
             message: format!(
                 "git worktree list failed: {}",

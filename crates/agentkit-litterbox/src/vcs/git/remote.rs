@@ -85,17 +85,17 @@ pub fn install_remote_in(
 /// Set the remote's only branch refspec, replacing whatever the other tool
 /// left behind.
 fn replace_branch_refspec(git_dir: &Path, name: &str) -> Result<(), SandboxError> {
-    let output = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(git_dir)
-        .args([
-            "config",
-            "--replace-all",
-            &format!("remote.{name}.fetch"),
-            BRANCH_REFSPEC,
-        ])
-        .output()?;
-    if !output.status.success() {
+    let args = vec![
+        "--git-dir".to_string(),
+        git_dir.display().to_string(),
+        "config".to_string(),
+        "--replace-all".to_string(),
+        format!("remote.{name}.fetch"),
+        BRANCH_REFSPEC.to_string(),
+    ];
+    let output = crate::vcs::git_common::command::run(None, &args)
+        .map_err(|message| SandboxError::Vcs { message })?;
+    if !output.success() {
         return Err(SandboxError::Vcs {
             message: format!(
                 "could not repoint remote '{name}': {}",
