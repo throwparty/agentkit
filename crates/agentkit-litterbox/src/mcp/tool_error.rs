@@ -91,22 +91,34 @@ impl ToolError {
         }
     }
 
-    pub(super) fn patch_read(path: &str, source: impl std::fmt::Debug) -> Self {
+    /// A failure reading the file a patch applies to.
+    ///
+    /// A sandbox failure keeps its structure so it reaches `map_contract`'s
+    /// redaction and retry classification; only a file-level failure is
+    /// rendered here.
+    pub(super) fn patch_read(path: &str, error: ToolError) -> Self {
         Self {
             tool: Tool::Patch,
-            failure: ToolFailure::PatchRead {
-                path: path.to_string(),
-                source: format!("{source:?}"),
+            failure: match error.failure {
+                ToolFailure::Sandbox(error) => ToolFailure::Sandbox(error),
+                failure => ToolFailure::PatchRead {
+                    path: path.to_string(),
+                    source: format!("{failure:?}"),
+                },
             },
         }
     }
 
-    pub(super) fn patch_write(path: &str, source: impl std::fmt::Debug) -> Self {
+    /// A failure writing the file a patch applies to.
+    pub(super) fn patch_write(path: &str, error: ToolError) -> Self {
         Self {
             tool: Tool::Patch,
-            failure: ToolFailure::PatchWrite {
-                path: path.to_string(),
-                source: format!("{source:?}"),
+            failure: match error.failure {
+                ToolFailure::Sandbox(error) => ToolFailure::Sandbox(error),
+                failure => ToolFailure::PatchWrite {
+                    path: path.to_string(),
+                    source: format!("{failure:?}"),
+                },
             },
         }
     }
