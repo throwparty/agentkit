@@ -48,16 +48,6 @@ impl SnapshotSelector for SelectAll {
     }
 }
 
-/// The tree a directory's contents would produce, through the clone's object
-/// database, without committing.
-pub(super) fn tree_from_dir(
-    runner: &dyn CommandRunner,
-    root: &Path,
-    dir: &Path,
-) -> Result<TreeId, Error> {
-    tree_from_dir_seeded(runner, root, dir, None)
-}
-
 /// The tree a directory produces, optionally starting from `seed`'s entries.
 ///
 /// A bound workspace can contain files tracked in the saved revision that
