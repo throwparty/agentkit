@@ -55,11 +55,20 @@ impl JjVcs {
     /// Build the backend for one project.
     pub fn open(project_slug: &str, config: Option<String>) -> Result<Self, SandboxError> {
         let host = std::env::current_dir().map_err(SandboxError::Io)?;
+        Self::open_at_root(clone::root(project_slug), host, config)
+    }
+
+    /// Build a backend over explicit storage and host paths.
+    pub(crate) fn open_at_root(
+        root: PathBuf,
+        host: PathBuf,
+        config: Option<String>,
+    ) -> Result<Self, SandboxError> {
         let runner: Arc<dyn CommandRunner> = Arc::new(system_runner());
         ops::probe(runner.as_ref(), &host)
             .map_err(|error| SandboxError::Config(error.to_string()))?;
         let vcs = Self {
-            root: clone::root(project_slug),
+            root,
             host,
             lock: Mutex::new(()),
             config,
@@ -1515,19 +1524,7 @@ impl Vcs for JjVcs {
 impl JjVcs {
     /// Build a backend over an explicit clone, for tests without the data dir.
     pub(crate) fn open_at(root: PathBuf, host: PathBuf) -> Result<Self, SandboxError> {
-        let runner: Arc<dyn CommandRunner> = Arc::new(system_runner());
-        ops::probe(runner.as_ref(), &host)
-            .map_err(|error| SandboxError::Config(error.to_string()))?;
-        let vcs = Self {
-            root,
-            host,
-            lock: Mutex::new(()),
-            config: None,
-            runner,
-        };
-        vcs.sync_bookmarks()
-            .map_err(|error| SandboxError::Config(error.to_string()))?;
-        Ok(vcs)
+        Self::open_at_root(root, host, None)
     }
 
     /// Attach a runner for deterministic fault injection.

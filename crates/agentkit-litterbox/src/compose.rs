@@ -162,14 +162,24 @@ fn open_git_project(
     mode: Option<ScmMode>,
     store: StorePolicy,
 ) -> Result<Sandboxes, SandboxError> {
+    open_git_project_at(config, project_slug, mode, store, Path::new("."))
+}
+
+fn open_git_project_at(
+    config: Config,
+    project_slug: &str,
+    mode: Option<ScmMode>,
+    store: StorePolicy,
+    host: &Path,
+) -> Result<Sandboxes, SandboxError> {
     let git = git_settings(&config)?;
     let mode = mode.or(git.snapshot_mode).unwrap_or_default();
     let vcs = match (mode, store) {
         (_, StorePolicy::CreateIfMissing) => {
-            open_git(&config, project_slug, mode, git.config.as_deref())?
+            open_git_at(&config, project_slug, mode, git.config.as_deref(), host)?
         }
         (ScmMode::Direct, StorePolicy::ExistingOnly) => {
-            open_git(&config, project_slug, mode, None)?
+            open_git_at(&config, project_slug, mode, None, host)?
         }
         (ScmMode::Remote, StorePolicy::ExistingOnly) => {
             open_git_bare_existing(&config, project_slug)?
@@ -192,16 +202,16 @@ fn open_jj(
 ) -> Result<Sandboxes, SandboxError> {
     open_jj_at(
         config,
-        project_slug,
         &crate::vcs::jj::store_path(project_slug),
+        std::env::current_dir().map_err(SandboxError::Io)?.as_path(),
         store,
     )
 }
 
 fn open_jj_at(
     config: Config,
-    project_slug: &str,
     root: &Path,
+    host: &Path,
     store: StorePolicy,
 ) -> Result<Sandboxes, SandboxError> {
     if store == StorePolicy::ExistingOnly && !root.join(".jj").is_dir() {
@@ -216,7 +226,7 @@ fn open_jj_at(
         .cloned()
         .unwrap_or(toml::Value::Table(Default::default()));
     let jj = JjVcsConfig::from_section(&section).map_err(SandboxError::Config)?;
-    let vcs = JjVcs::open(project_slug, jj.config)?;
+    let vcs = JjVcs::open_at_root(root.to_path_buf(), host.to_path_buf(), jj.config)?;
     Sandboxes::with_vcs(config, Arc::new(vcs), RecordedSource::Jj, jj.binding)
 }
 
@@ -230,14 +240,13 @@ fn git_settings(config: &Config) -> Result<GitVcsConfig, SandboxError> {
     GitVcsConfig::from_section(&section).map_err(SandboxError::Config)
 }
 
-fn open_git(
+fn open_git_at(
     config: &Config,
     project_slug: &str,
     mode: ScmMode,
     vcs_config: Option<&str>,
+    host: &Path,
 ) -> Result<GitVcs, SandboxError> {
-    let host = Path::new(".");
-
     let vcs = match mode {
         ScmMode::Direct => {
             if vcs_config.is_some() {
@@ -319,11 +328,12 @@ mod tests {
             },
             ..Config::default()
         };
-        let result = super::open_git(
+        let result = super::open_git_at(
             &config,
             "project",
             ScmMode::Direct,
             Some("[gc]\n\treflogExpire = 1.day\n"),
+            Path::new("."),
         );
         let error = match result {
             Ok(_) => panic!("a direct clone has no place for the config"),
@@ -405,6 +415,137 @@ mod tests {
 
     fn selected(backend: Arc<TestBackend>) -> Selected {
         Selected::new("test", backend.clone()).with_lifecycle(backend)
+    }
+
+    fn integration_config(selected: &str, invalid: bool) -> Config {
+        let mut config = Config {
+            vcs_tool: Some(selected.to_string()),
+            project: ProjectConfig {
+                slug: Some("project".to_string()),
+                backends: Some(vec!["test".to_string()]),
+            },
+            ..Config::default()
+        };
+        let section = if invalid {
+            "unknown = true".to_string()
+        } else if selected == "git" {
+            "binding = 'copied'\nsnapshot-mode = 'direct'".to_string()
+        } else {
+            "binding = 'copied'".to_string()
+        };
+        config.vcs_settings.insert(
+            selected.to_string(),
+            toml::from_str(&section).expect("VCS section"),
+        );
+        config
+    }
+
+    fn composed_recorded(
+        config: Config,
+        source: RecordedSource,
+        host: &Path,
+        jj_root: &Path,
+        records: &Path,
+        backend: Arc<TestBackend>,
+    ) -> Sandboxes {
+        let project_slug = crate::orchestrator::resolve_project_slug(&config).expect("slug");
+        let tool = super::tool_for(&config, Some(&source), Some("demo"))
+            .expect("the record selects its own tool");
+        let sandboxes = match tool {
+            super::VcsTool::Git => super::open_git_project_at(
+                config,
+                &project_slug,
+                super::git_mode(&source),
+                super::StorePolicy::CreateIfMissing,
+                host,
+            ),
+            super::VcsTool::Jj => {
+                super::open_jj_at(config, jj_root, host, super::StorePolicy::CreateIfMissing)
+            }
+        }
+        .expect("compose the recorded backend");
+        sandboxes.with_test_context(records.to_path_buf(), selected(backend))
+    }
+
+    #[tokio::test]
+    async fn cross_tool_operations_use_the_recorded_store() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+        for tool in ["git", "jj"] {
+            let host = repository();
+            let data = TempDir::new().expect("store");
+            let root = data.path().join("clone");
+            let records = TempDir::new().expect("records");
+            let source = if tool == "git" {
+                RecordedSource::Git {
+                    mode: ScmMode::Direct,
+                }
+            } else {
+                RecordedSource::Jj
+            };
+            let backend = Arc::new(TestBackend::new());
+            let original = composed_recorded(
+                integration_config(tool, false),
+                source.clone(),
+                host.path(),
+                &root,
+                records.path(),
+                backend,
+            );
+            original.create("demo").await.expect("create");
+            let workspace = original.workspace("demo").await.expect("workspace");
+            for contents in ["first\n", "second\n"] {
+                let upload = TempDir::new().expect("upload");
+                std::fs::write(upload.path().join("file.txt"), contents).expect("content");
+                original
+                    .upload("demo", upload.path(), &workspace)
+                    .await
+                    .expect("snapshot");
+            }
+            assert!(
+                branch_exists(&root, "litterbox/demo")
+                    || branch_exists(host.path(), "litterbox/demo")
+            );
+            drop(original);
+
+            let other_tool = if tool == "git" { "jj" } else { "git" };
+            let reopened = composed_recorded(
+                integration_config(other_tool, true),
+                source,
+                host.path(),
+                &root,
+                records.path(),
+                Arc::new(TestBackend::new()),
+            );
+            reopened
+                .source_status("demo")
+                .await
+                .expect("status uses the recorded store");
+            reopened
+                .restore(
+                    "demo",
+                    "2",
+                    crate::orchestrator::RestoreFlags {
+                        discard_work: true,
+                        discard_resolution: false,
+                    },
+                )
+                .await
+                .expect("restore uses the recorded store");
+            reopened
+                .delete("demo", crate::orchestrator::DeleteGuards::ALL)
+                .await
+                .expect("delete uses the recorded store");
+            assert!(!branch_exists(&root, "litterbox/demo"));
+            assert!(!branch_exists(host.path(), "litterbox/demo"));
+            assert!(
+                crate::metadata_store::load_sandbox_at(records.path(), "demo")
+                    .expect("record lookup")
+                    .is_none()
+            );
+        }
     }
 
     #[tokio::test]
@@ -596,7 +737,7 @@ mod tests {
 
         let error = match super::open_jj_at(
             config,
-            "unused",
+            root.path(),
             root.path(),
             super::StorePolicy::ExistingOnly,
         ) {
