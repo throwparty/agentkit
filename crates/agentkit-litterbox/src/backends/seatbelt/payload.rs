@@ -15,7 +15,8 @@ use crate::sandbox::contract::{Error, SandboxRecord};
 use crate::sandbox::environment::Provenance;
 
 /// The payload edition this code writes.
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 3;
+const MINIMUM_VERSION: u32 = 2;
 
 /// What a later process needs to address one sandbox.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,17 +64,33 @@ impl Payload {
                 probe.version
             )));
         }
-        if probe.version < VERSION {
+        if probe.version < MINIMUM_VERSION {
             return Err(unavailable(format!(
-                "the payload edition {} is older than {VERSION}",
+                "the payload edition {} is older than {MINIMUM_VERSION}",
                 probe.version
             )));
+        }
+        if probe.version == VERSION && record.data.get("masked_paths").is_none() {
+            return Err(unavailable(
+                "the payload is incomplete: masked_paths is missing".to_string(),
+            ));
         }
         record
             .data
             .clone()
             .try_into()
             .map_err(|error| unavailable(format!("the payload is incomplete: {error}")))
+    }
+
+    /// Refuse host transfers when a legacy record has no mask information.
+    pub(crate) fn for_transfer(self) -> Result<Self, Error> {
+        if self.version < VERSION && self.masked_paths.is_empty() {
+            return Err(unavailable(
+                "the legacy payload has no mask information; host transfers are refused"
+                    .to_string(),
+            ));
+        }
+        Ok(self)
     }
 
     /// Serialise the payload for `SandboxRecord.data`.
@@ -246,7 +263,7 @@ mod tests {
         ));
 
         let mut older = sample();
-        older.version = VERSION - 1;
+        older.version = 1;
         let record = as_record(&older);
         assert!(matches!(
             Payload::from_record(&record),
@@ -266,6 +283,44 @@ mod tests {
             Payload::from_record(&record),
             Err(Error::Unavailable { .. })
         ));
+    }
+
+    #[test]
+    fn a_current_payload_requires_an_explicit_mask_list() {
+        let mut value = sample().to_value().expect("value");
+        value.as_table_mut().expect("table").remove("masked_paths");
+        let record = SandboxRecord {
+            name: "demo".to_string(),
+            backend: "seatbelt".to_string(),
+            project_slug: "project".to_string(),
+            data: value,
+        };
+        assert!(matches!(
+            Payload::from_record(&record),
+            Err(Error::Unavailable { .. })
+        ));
+    }
+
+    #[test]
+    fn a_legacy_payload_without_masks_refuses_both_transfer_directions() {
+        let mut legacy = sample();
+        legacy.version = VERSION - 1;
+        let mut value = legacy.to_value().expect("value");
+        value.as_table_mut().expect("table").remove("masked_paths");
+        let record = SandboxRecord {
+            name: "demo".to_string(),
+            backend: "seatbelt".to_string(),
+            project_slug: "project".to_string(),
+            data: value,
+        };
+        let payload = Payload::from_record(&record).expect("legacy payload");
+
+        for _direction in ["upload", "download"] {
+            assert!(matches!(
+                payload.clone().for_transfer(),
+                Err(Error::Unavailable { .. })
+            ));
+        }
     }
 
     #[test]
