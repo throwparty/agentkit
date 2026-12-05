@@ -391,41 +391,33 @@ impl TestBackend {
     fn apply_replacement(&self, command: &[String]) -> Result<Execution, Error> {
         let root = &command[4];
         let incoming = &command[5];
-        let deleted_count = command[6].parse::<usize>().expect("deleted count");
-        let entry_count = command[7].parse::<usize>().expect("entry count");
         let partial =
             std::mem::take(&mut *self.replacement_fault.lock().expect("test backend lock"));
         let mut files = self
             .files
             .lock()
             .map_err(|_| Error::failed("test backend lock poisoned"))?;
-        for (index, relative) in command[9..9 + deleted_count].iter().enumerate() {
+        let mut index = 6;
+        let mut records = 0;
+        while index + 1 < command.len() {
+            let operation = command[index].as_str();
+            let relative = &command[index + 1];
             let target = format!("{root}/{relative}");
-            files.remove(&target);
             let prefix = format!("{target}/");
+            files.remove(&target);
             files.retain(|path, _| !path.starts_with(&prefix));
-            if partial && index == 0 {
+            if partial && records == 0 {
                 return Ok(Execution {
                     exit_code: 1,
                     stdout: String::new(),
                     stderr: "injected partial replacement".to_string(),
                 });
             }
-        }
-        let entries = 9 + deleted_count;
-        for index in 0..entry_count {
-            let relative = &command[entries + index * 2 + 1];
-            let target = format!("{root}/{relative}");
-            files.remove(&target);
-            let prefix = format!("{target}/");
-            files.retain(|path, _| !path.starts_with(&prefix));
-            if partial && deleted_count == 0 && index == 0 {
-                return Ok(Execution {
-                    exit_code: 1,
-                    stdout: String::new(),
-                    stderr: "injected partial replacement".to_string(),
-                });
-            }
+            records += 1;
+            index += match operation {
+                "link" => 3,
+                _ => 2,
+            };
         }
         let prefix = format!("{incoming}/");
         let moved: Vec<(String, String, Vec<u8>)> = files
