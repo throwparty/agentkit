@@ -6,7 +6,6 @@
 
 use serde::Deserialize;
 use std::path::Path;
-use std::process::Command;
 
 use crate::domain::{SandboxError, ScmMode};
 use crate::sandbox::contract::WorkspaceBinding;
@@ -53,14 +52,15 @@ pub fn apply_config(store: &Path, config: Option<&str>) -> Result<(), SandboxErr
         config.unwrap_or(""),
         crate::vcs::config::ReplacePolicy::Always,
         |temporary| {
-            let checked = Command::new("git")
-                .arg("config")
-                .arg("--file")
-                .arg(temporary)
-                .arg("--list")
-                .output()
-                .map_err(SandboxError::Io)?;
-            if !checked.status.success() {
+            let args = vec![
+                "config".to_string(),
+                "--file".to_string(),
+                temporary.display().to_string(),
+                "--list".to_string(),
+            ];
+            let checked =
+                crate::vcs::git_common::command::run(None, &args).map_err(SandboxError::Config)?;
+            if !checked.success() {
                 return Err(SandboxError::Config(format!(
                     "vcs.git config is not valid: {}",
                     String::from_utf8_lossy(&checked.stderr).trim()
@@ -70,14 +70,17 @@ pub fn apply_config(store: &Path, config: Option<&str>) -> Result<(), SandboxErr
         },
         |overlay| {
             let overlay = overlay.canonicalize().map_err(SandboxError::Io)?;
-            let installed = Command::new("git")
-                .arg("--git-dir")
-                .arg(store)
-                .args(["config", "--replace-all", "include.path"])
-                .arg(&overlay)
-                .output()
-                .map_err(SandboxError::Io)?;
-            if !installed.status.success() {
+            let args = vec![
+                "--git-dir".to_string(),
+                store.display().to_string(),
+                "config".to_string(),
+                "--replace-all".to_string(),
+                "include.path".to_string(),
+                overlay.display().to_string(),
+            ];
+            let installed =
+                crate::vcs::git_common::command::run(None, &args).map_err(SandboxError::Config)?;
+            if !installed.success() {
                 return Err(SandboxError::Config(format!(
                     "vcs.git config could not be installed: {}",
                     String::from_utf8_lossy(&installed.stderr).trim()

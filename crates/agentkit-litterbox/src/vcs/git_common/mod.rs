@@ -5,6 +5,7 @@
 //! it; neither backend imports the other. It may use `git2`.
 
 pub mod archive;
+pub mod command;
 pub mod error;
 pub mod filter;
 pub mod ignore;
