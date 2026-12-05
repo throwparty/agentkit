@@ -282,6 +282,34 @@ impl JjVcs {
         Ok(())
     }
 
+    fn read_sandbox(&self, sandbox: &str) -> Result<Revision, Error> {
+        Ok(Revision::new(ops::git(
+            self.runner(),
+            &self.root,
+            &["rev-parse", &sandbox_ref(sandbox)],
+        )?))
+    }
+
+    /// Read or migrate the saved revision while the caller holds the clone lock.
+    fn sandbox_tip_locked(&self, workspace: &Workspace) -> Result<Revision, Error> {
+        let sandbox = sandbox_of(workspace);
+        match self.read_sandbox(sandbox) {
+            Ok(revision) => Ok(revision),
+            Err(_) => {
+                let target = self.workspace(sandbox);
+                if target.is_dir() {
+                    let saved = self.working_copy_tip(workspace)?;
+                    self.write_sandbox(sandbox, saved.as_str())?;
+                    Ok(saved)
+                } else {
+                    Err(Error::NotFound {
+                        name: sandbox.to_string(),
+                    })
+                }
+            }
+        }
+    }
+
     fn archive(&self, spec: &str, into: &Path) -> Result<(), Error> {
         let args = vec![
             "archive".to_string(),
@@ -807,7 +835,7 @@ impl Vcs for JjVcs {
         let _guard = self.lock()?;
         let sandbox = sandbox_of(workspace);
         let target = self.workspace(sandbox);
-        let saved = self.sandbox_tip(workspace)?;
+        let saved = self.sandbox_tip_locked(workspace)?;
         let observed = self.observe(workspace, staging)?;
         if observed == self.tree(&saved)? {
             return Ok(saved);
@@ -949,6 +977,10 @@ impl Vcs for JjVcs {
         if !self.root.join(".jj").is_dir() {
             return Ok(());
         }
+        let _guard = self.lock()?;
+        if !self.root.join(".jj").is_dir() {
+            return Ok(());
+        }
         let names = self.sandboxes()?;
         self.clean_staging(Some(&names))?;
         let dir = self.root.join("workspaces");
@@ -994,6 +1026,7 @@ impl Vcs for JjVcs {
     }
 
     fn set_synced(&self, workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
+        let _guard = self.lock()?;
         self.write_synced(sandbox_of(workspace), revision.as_str())
     }
 
@@ -1041,31 +1074,22 @@ impl Vcs for JjVcs {
         let sandbox = sandbox_of(workspace);
         // A read of the saved ref never touches the workspace: running jj
         // there would snapshot `@` and change the very revision this answers.
-        match ops::git(
-            self.runner(),
-            &self.root,
-            &["rev-parse", &sandbox_ref(sandbox)],
-        ) {
-            Ok(revision) => Ok(Revision::new(revision)),
-            Err(_) => {
-                // A clone from before the saved ref existed keeps the baseline
-                // in `@`. Migrate it when the workspace is still there; an
-                // absent workspace is a genuinely absent sandbox revision.
-                let target = self.workspace(sandbox);
-                if target.is_dir() {
-                    let saved = self.working_copy_tip(workspace)?;
-                    self.write_sandbox(sandbox, saved.as_str())?;
-                    Ok(saved)
-                } else {
-                    Err(Error::NotFound {
-                        name: sandbox.to_string(),
-                    })
-                }
-            }
+        if let Ok(revision) = self.read_sandbox(sandbox) {
+            return Ok(revision);
         }
+        if !self.workspace(sandbox).is_dir() {
+            return Err(Error::NotFound {
+                name: sandbox.to_string(),
+            });
+        }
+        // A clone from before the saved ref existed keeps the baseline in `@`.
+        // Migrate under the clone lock and re-read after acquiring it.
+        let _guard = self.lock()?;
+        self.sandbox_tip_locked(workspace)
     }
 
     fn set_sandbox_tip(&self, workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
+        let _guard = self.lock()?;
         let sandbox = sandbox_of(workspace);
         self.write_sandbox(sandbox, revision.as_str())?;
         let target = self.workspace(sandbox);
@@ -1109,7 +1133,7 @@ impl Vcs for JjVcs {
             // discard them without `--discard-work`. Seed the index from the
             // saved tree so tracked-but-ignored files remain included.
             let seed = self
-                .sandbox_tip(workspace)
+                .read_sandbox(sandbox_of(workspace))
                 .ok()
                 .map(|revision| ops::tree_id(self.runner(), &self.root, revision.as_str()))
                 .transpose()?;
@@ -1181,11 +1205,11 @@ impl Vcs for JjVcs {
     }
 
     fn resolve_begin(&self, workspace: &Workspace) -> Result<Begun, Error> {
+        let _guard = self.lock()?;
         let synced = self.synced(workspace)?;
-        let ours = self.sandbox_tip(workspace)?;
+        let ours = self.sandbox_tip_locked(workspace)?;
         let theirs = self.tip(workspace)?;
         let path = self.workspace(sandbox_of(workspace));
-        let _guard = self.lock()?;
         // The shared side hangs off the actual tip, so the merge keeps its
         // ancestry. The sandbox side is rebuilt on `synced`, so the merge base
         // is the recorded agreement rather than an inferred ancestor.
@@ -1286,7 +1310,7 @@ impl Vcs for JjVcs {
         }
         let base = self.synced(workspace)?;
         let branch = self.tip(workspace)?;
-        let sandbox_tip = self.sandbox_tip(workspace)?;
+        let sandbox_tip = self.sandbox_tip_locked(workspace)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(Error::Io)?;
         }
