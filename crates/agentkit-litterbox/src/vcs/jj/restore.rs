@@ -1,6 +1,7 @@
 use crate::vcs::{Restored, Revision, TreeId, Vcs};
 
-use super::{Error, JjVcs, ops};
+use super::{JjVcs, ops};
+use crate::vcs::Error;
 
 /// Check every backend precondition before the orchestrator discards work.
 pub(super) fn preflight(

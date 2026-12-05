@@ -7,7 +7,7 @@ use crate::process::SystemRunner;
 use crate::vcs::{Revision, Vcs, Workspace};
 
 fn runner() -> SystemRunner {
-    super::system_runner()
+    super::backend::system_runner()
 }
 
 fn git(dir: &Path, args: &[&str]) {
