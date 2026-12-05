@@ -903,6 +903,7 @@ impl BubblewrapBackend {
     }
 
     async fn create_sandbox(&self, request: &CreateRequest) -> Result<SandboxRecord, Error> {
+        request.workspace.validate()?;
         let forwards = Self::forwards(request, self.settings.network)?;
 
         let directory = workspace::sandbox_directory(&request.project_slug, &request.name);

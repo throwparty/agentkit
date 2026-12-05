@@ -77,6 +77,7 @@ impl SeatbeltBackend {
     }
 
     fn create_sandbox(&self, request: &CreateRequest) -> Result<SandboxRecord, Error> {
+        request.workspace.validate()?;
         if request.mode == CreateMode::ReuseExisting {
             return Err(Error::Unsupported {
                 operation: format!("repair the sandbox '{}'", request.name),

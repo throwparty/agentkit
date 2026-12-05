@@ -475,6 +475,7 @@ impl Backend for DockerBackend {
         request: &'a CreateRequest,
     ) -> BoxFuture<'a, Result<SandboxRecord, Error>> {
         Box::pin(async move {
+            request.workspace.validate()?;
             if request.mode == CreateMode::ReuseExisting {
                 return Err(Error::Unsupported {
                     operation: format!("repair the sandbox '{}'", request.name),
