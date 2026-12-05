@@ -108,6 +108,29 @@ impl Workspace {
             masked_paths,
         }
     }
+
+    /// Check the invariants a bound workspace needs to keep VCS metadata hidden.
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.binding != WorkspaceBinding::Bound {
+            return Ok(());
+        }
+        if self.masked_paths.is_empty() {
+            return Err(Error::Misconfigured {
+                message: "a bound workspace requires at least one VCS metadata mask".to_string(),
+            });
+        }
+        if self.masked_paths.iter().any(|path| {
+            path.is_absolute()
+                || path
+                    .components()
+                    .any(|component| matches!(component, std::path::Component::ParentDir))
+        }) {
+            return Err(Error::Misconfigured {
+                message: "masked paths must stay relative to the bound workspace".to_string(),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// A port a project expects to have forwarded.
@@ -619,6 +642,27 @@ pub enum Error {
         /// The sandbox that was addressed.
         name: String,
     },
+    /// A VCS-owned workspace already occupies a path.
+    #[error("sandbox '{name}' already has a workspace at '{path}'", path = .path.display())]
+    WorkspaceConflict {
+        /// The sandbox that was addressed.
+        name: String,
+        /// The existing workspace that blocks the operation.
+        path: PathBuf,
+    },
+    /// Another operation held the sandbox lock until the wait deadline.
+    #[error(
+        "sandbox '{name}' lock at {path} timed out after {waited:?}; retry the operation",
+        path = .path.display()
+    )]
+    Locked {
+        /// The sandbox whose operation could not acquire the lock.
+        name: String,
+        /// The advisory lock file that remained contested.
+        path: std::path::PathBuf,
+        /// How long acquisition waited before reaching the deadline.
+        waited: std::time::Duration,
+    },
     /// The sandbox exists but is paused.
     #[error("sandbox '{name}' is paused; run `litterbox resume {name}` first")]
     Paused {
@@ -803,6 +847,20 @@ mod tests {
         let bound = Workspace::bound("/tmp/checkout", vec![std::path::PathBuf::from(".git")]);
         assert_eq!(bound.binding, WorkspaceBinding::Bound);
         assert_eq!(bound.masked_paths, vec![std::path::PathBuf::from(".git")]);
+    }
+
+    #[test]
+    fn bound_workspace_masks_are_required_and_workspace_relative() {
+        let empty = Workspace::bound("/tmp/checkout", Vec::new());
+        assert!(empty.validate().is_err());
+        let absolute = Workspace::bound("/tmp/checkout", vec![std::path::PathBuf::from("/etc")]);
+        assert!(absolute.validate().is_err());
+        let escaping =
+            Workspace::bound("/tmp/checkout", vec![std::path::PathBuf::from("../escape")]);
+        assert!(escaping.validate().is_err());
+        let valid = Workspace::bound("/tmp/checkout", vec![std::path::PathBuf::from(".jj")]);
+        assert!(valid.validate().is_ok());
+        assert!(Workspace::copied("/tmp/staged").validate().is_ok());
     }
 
     #[test]

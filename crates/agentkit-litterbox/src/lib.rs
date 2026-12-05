@@ -8,6 +8,7 @@ pub mod domain;
 pub mod mcp;
 pub mod metadata_store;
 pub mod orchestrator;
+pub mod process;
 pub mod provision;
 pub mod sandbox;
 #[cfg(test)]

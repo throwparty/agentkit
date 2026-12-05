@@ -10,7 +10,7 @@ use crate::sandbox::contract::Error;
 use crate::sandbox::mapping::SurfaceClass;
 
 /// Map a configuration-loading failure, keeping a provisioning issue structured.
-pub(super) fn map_config(error: ConfigError) -> McpError {
+pub(crate) fn map_config(error: ConfigError) -> McpError {
     match error {
         ConfigError::Provisioning(issue) => {
             let mut data = serde_json::json!({
@@ -33,17 +33,53 @@ pub(super) fn map_config(error: ConfigError) -> McpError {
             )
         }
         other => {
+            tracing::debug!(error = %other, "MCP configuration load failed");
+            let message = "the configuration could not be loaded; see the Litterbox daemon log";
             let data = serde_json::json!({
                 "class": "misconfigured",
-                "reason": other.to_string(),
+                "reason": message,
             });
-            McpError::internal_error(other.to_string(), Some(data))
+            McpError::internal_error(message, Some(data))
         }
     }
 }
 
-pub(super) fn map_contract(error: Error) -> McpError {
+fn public_message(error: &Error) -> String {
+    const DETAILS: &str = "see the Litterbox daemon log for details";
+    match error {
+        Error::NotFound { .. } | Error::Conflict { .. } | Error::Paused { .. } => error.to_string(),
+        Error::WorkspaceConflict { name, .. } => {
+            format!("sandbox '{name}' already has a workspace; {DETAILS}")
+        }
+        Error::Locked { name, waited, .. } => {
+            format!("sandbox '{name}' lock timed out after {waited:?}; retry the operation")
+        }
+        Error::Unsupported {
+            backend, operation, ..
+        } => format!("{backend} does not support {operation}; {DETAILS}"),
+        Error::Denied { operation, .. } => format!("{operation} denied; {DETAILS}"),
+        Error::Unavailable { backend, .. } => {
+            format!("{backend} is not available here; {DETAILS}")
+        }
+        Error::Misconfigured { .. } => format!("the sandbox configuration is invalid; {DETAILS}"),
+        Error::Failed { .. } => format!("the sandbox operation failed; {DETAILS}"),
+        Error::Provisioning { .. } => format!("sandbox provisioning failed; {DETAILS}"),
+    }
+}
+
+pub(crate) fn map_contract(error: Error) -> McpError {
     let mut data = serde_json::json!({ "class": error.class().as_str() });
+    if error.is_retryable() {
+        data["retryable"] = serde_json::Value::Bool(true);
+    }
+    if let Error::WorkspaceConflict { name, .. } = &error {
+        data["sandbox"] = serde_json::Value::String(name.clone());
+    }
+    if let Error::Locked { name, waited, .. } = &error {
+        data["sandbox"] = serde_json::Value::String(name.clone());
+        data["waited_ms"] = serde_json::Value::from(waited.as_millis() as u64);
+        data["remedy"] = serde_json::Value::String("retry the operation".to_string());
+    }
     if let Error::Paused { name } = &error {
         data["reason"] = serde_json::Value::String(format!("sandbox '{name}' is paused"));
         data["remedy"] = serde_json::Value::String(format!("run `litterbox resume {name}` first"));
@@ -73,17 +109,38 @@ pub(super) fn map_contract(error: Error) -> McpError {
             data["output_untrusted"] = serde_json::Value::Bool(true);
         }
     }
+    tracing::debug!(%error, "MCP contract operation failed");
+    let message = public_message(&error);
     match error.surface_class() {
-        SurfaceClass::InvalidParams => McpError::invalid_params(error.to_string(), Some(data)),
-        SurfaceClass::InvalidRequest => McpError::invalid_request(error.to_string(), Some(data)),
-        SurfaceClass::Internal => McpError::internal_error(error.to_string(), Some(data)),
+        SurfaceClass::InvalidParams => McpError::invalid_params(message, Some(data)),
+        SurfaceClass::InvalidRequest => McpError::invalid_request(message, Some(data)),
+        SurfaceClass::Internal => McpError::internal_error(message, Some(data)),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::map_config;
+    use super::{map_config, map_contract};
     use crate::config::{ConfigError, ProvisioningIssue};
+    use crate::sandbox::contract::Error;
+
+    #[test]
+    fn a_lock_timeout_maps_to_a_retryable_conflict_with_wait_context() {
+        let error = map_contract(Error::Locked {
+            name: "demo".to_string(),
+            path: std::path::PathBuf::from("/records/.locks/demo.lock"),
+            waited: std::time::Duration::from_millis(1250),
+        });
+        assert_eq!(error.code, rmcp::model::ErrorCode(-32602));
+        let data = error.data.expect("lock error data");
+        assert_eq!(data["class"], "conflict");
+        assert_eq!(data["retryable"], true);
+        assert_eq!(data["sandbox"], "demo");
+        assert!(data.get("lock_path").is_none());
+        assert!(!error.message.contains("/records"));
+        assert_eq!(data["waited_ms"], 1250);
+        assert_eq!(data["remedy"], "retry the operation");
+    }
 
     #[test]
     fn a_config_load_provisioning_issue_keeps_its_fields() {

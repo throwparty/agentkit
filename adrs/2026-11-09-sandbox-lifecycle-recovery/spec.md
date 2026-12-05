@@ -75,7 +75,13 @@ Host preparation is re-run so environment values that are not persisted can be r
 
 ### FR-005: Repair Is Serialised
 
-The check-repair-write sequence is serialised per project and sandbox name across processes. The lock is a cross-process advisory lock on a file beneath the project records directory, taken before the status check and released after the record is written. An in-process guard covers the same name. A second caller blocks until the first finishes, then observes the repaired sandbox as active and proceeds without spawning a second sandbox process.
+The check-repair-write sequence is serialised per project and sandbox name across processes. The lock is a cross-process advisory lock on a file beneath the project records directory, taken before the status check and released after the record is written. An in-process guard covers the same name. Both guards use one acquisition deadline. Production waits at most 30 seconds, retries `flock(LOCK_EX | LOCK_NB)` every 25 milliseconds, and logs a contention warning after 1 second. A wait also emits debug and acquisition logs carrying the sandbox name, lock path and waited duration. A second caller that acquires the lock observes the repaired sandbox as active and proceeds without spawning a second sandbox process.
+
+Expiry returns `Error::Locked`, which carries the sandbox name, lock path and waited duration and maps to a retryable `conflict`. Dropping a wait cancels its retry timer and releases any in-process attempt state. A blocking-pool task performs only one non-blocking `flock` attempt, so cancellation cannot leave a task parked in `flock`. Tests inject the policy and deadline.
+
+Create, delete, pause, resume and every per-name bulk pause mutation acquire the same guard immediately after name validation and before any record, ref or backend read. Create-on-missing calls `repair_locked` under that guard without acquiring it again. Delete holds it for current, corrupt and missing records. The sandbox record lock always precedes a VCS or clone lock.
+
+Bulk pause first enumerates and sorts names. For each name it acquires the guard, reloads and revalidates the record, pauses, and drops the guard before moving to the next name. An `Error::Locked` outcome is recorded for that name and does not prevent later names from pausing.
 
 **Slug:** `repair-serialised`
 
@@ -165,7 +171,7 @@ The CLI matrix gains a `delete` column per guard, and both surfaces gain a secon
 
 Every sandbox has a compute state (`active`, `paused`, `missing`) and a source state (`clean`, `diverged`, `resolving`). The two are independent. `diverged` means the shared branch advance is held: the branch moved while the sandbox had unsaved work, or the shared tip carries a conflict. `resolving` means an open `sandbox-reconcile` resolution. When both hold, `resolving` is reported. Neither state refuses a command tool or freezes compute; only the branch advance waits.
 
-`list` reports the compute state and the record's source state without inspecting the workspace. `pause` and `resume` change compute only and leave the source state as it was. Shell and the MCP command tools run; their snapshots commit to the sandbox branch and never advance the shared branch while the source state is not `clean`. `delete` applies its running and unmerged guards (FR-012). `sandbox-create` on a missing name repairs and lands in the same source state (FR-018). Repair materialises the sandbox branch and keeps the record's merge and resolution, so a `diverged` or `resolving` sandbox stays in that state after repair. `sandbox-status` reports `diverged` with the reason and `resolving` with the resolution. `sandbox-reconcile` with `begin` opens a resolution from `diverged`, fails from `resolving` because one is already open, and fails from `clean` because there is nothing to resolve; `finish` and `abandon` close an open resolution and fail when none is open. The three actions follow the paused refusal when the compute is paused (FR-008).
+`list` reports the compute state and the record's source state without inspecting the workspace. `pause` and `resume` change compute only and leave the source state as it was. Shell and the MCP command tools run; their snapshots commit to the sandbox branch and never advance the shared branch while the source state is not `clean`. `delete` applies its running and unmerged guards (FR-012). `sandbox-create` on a missing name repairs and lands in the same source state (FR-018). Repair materialises the sandbox branch and keeps the record's merge and resolution, so a `diverged` or `resolving` sandbox stays in that state after repair. `sandbox-status` reports `diverged` with the reason and `resolving` with the resolution. `sandbox-reconcile` with `begin` opens a resolution from `diverged` only when the divergence conflicts and the shared tip is clean; it fails when the merge is clean, fails from `resolving` because one is already open, and fails from `clean` because there is nothing to resolve; `finish` and `abandon` close an open resolution and fail when none is open. The three actions follow the paused refusal when the compute is paused (FR-008).
 
 `sandbox-status` and `litterbox status` answer when only the sandbox revision is absent and a resolution is open. They report `resolving`, `sandbox: null`, the recorded `synced` and `ours`, and a `next` carrying the continuation from FR-018. They do not fail because the sandbox revision cannot be read; any other VCS error still propagates.
 
@@ -175,7 +181,7 @@ Every sandbox has a compute state (`active`, `paused`, `missing`) and a source s
 
 Repair keeps an open resolution when the sandbox branch exists. The workspace is materialised from the sandbox branch tip, which is the revision under resolution; the record's `resolution { synced, ours }` is copied to the repaired record unchanged. The record carries `synced`, the base both sides agreed on, and `ours`, the sandbox tip the resolution replaced; the revision under resolution is the merge of `ours` and the shared tip on that base, which is why `ours` must survive. The resolution is never cleared silently. Repair does not call `resolve_begin`, does not create the sandbox branch, and does not rewrite the shared branch.
 
-If the sandbox branch or workspace is absent, repair refuses per FR-006 rather than clearing the resolution, because the revision under resolution is not addressable through the durable refs. The refusal is a continuation. It names the recorded `synced` and `ours`, the VCS store, and the recovery for the selected VCS: Git keeps the resolution merge as a dangling object after its ref is deleted, so `git fsck --lost-found` in the store names it and `git update-ref refs/litterbox/workspaces/<name> <commit>` restores the ref; jj keeps the resolution commit in its operation log, so `jj op log` and `jj log -r 'all()'` name it and `jj workspace add --name <name> --revision <commit>` re-attaches the workspace. If the merge is gone, restore the ref or workspace at `ours` and run `sandbox-reconcile begin` again. Pushing the sandbox branch to the shared branch is not a recovery: it publishes a conflicted tree. If neither commit is recoverable, inspect the shared branch and then run `litterbox delete <name> --ignore-unmerged`, with `--ignore-invalid` when the record cannot be read, followed by a create. `finish` and `abandon` remain the only operations that clear the resolution.
+If the sandbox branch or workspace is absent, repair refuses per FR-006 rather than clearing the resolution, because the revision under resolution is not addressable through the durable refs. The refusal is a continuation. It names the recorded `synced` and `ours`, the VCS store, and the recovery for the selected VCS: Git keeps the resolution merge as a dangling object after its ref is deleted, so `git fsck --lost-found` in the store names it and `git update-ref refs/litterbox/workspaces/<name> <commit>` restores the ref; jj keeps the resolution commit in its operation log, so `jj op log` and `jj log -r 'all()'` name it and `jj workspace add --name <name> --revision <commit>` re-attaches the workspace. If the merge is gone, restore the ref or workspace at `ours`, abandon the open resolution with `sandbox-reconcile abandon`, and run `sandbox-reconcile begin` again. Pushing the sandbox branch to the shared branch is not a recovery: it publishes a conflicted tree. If neither commit is recoverable, inspect the shared branch and then run `litterbox delete <name> --ignore-unmerged`, with `--ignore-invalid` when the record cannot be read, followed by a create. `finish` and `abandon` remain the only operations that clear the resolution.
 
 **Slug:** `repair-open-resolution`
 
@@ -183,7 +189,7 @@ If the sandbox branch or workspace is absent, repair refuses per FR-006 rather t
 
 ### NFR-001: Neutral Failure Classes
 
-Failure classes remain not-found, conflict, unsupported, denied, unavailable, misconfigured and failed. A temporary condition is not `failed`. A paused refusal is `conflict`. A refused delete names the guard and its flag and is `denied`. `Unknown` is a status, not a failure class. An impossible repair is `unavailable` when the mechanism or durable state is missing, or the structured provisioning class when preparation refuses. Every refusal names a remedy the user can run.
+Failure classes remain not-found, conflict, unsupported, denied, unavailable, misconfigured and failed. A temporary condition is not `failed`. A paused refusal is `conflict`. Lock expiry is a retryable `conflict` whose MCP data marks `retryable: true` and carries the lock path and waited duration. A refused delete names the guard and its flag and is `denied`. `Unknown` is a status, not a failure class. An impossible repair is `unavailable` when the mechanism or durable state is missing, or the structured provisioning class when preparation refuses. Every refusal names a remedy the user can run.
 
 **Slug:** `neutral-failure-classes`
 
@@ -195,7 +201,7 @@ Repair must not require a fully readable payload. The state directory and worksp
 
 ### NFR-003: Atomic Repair
 
-A repair either ends with a live sandbox and a new record, or leaves the record and workspace as they were. Resources created during a failed attempt are removed. A concurrently addressed sandbox is never half-repaired. The lock is released on every path, including panic-free early returns and process exit.
+A repair either ends with a live sandbox and a new record, or leaves the record and workspace as they were. Resources created during a failed attempt are removed. A concurrently addressed sandbox is never half-repaired. The lock is released on every path, including cancelled waits, panic-free early returns and process exit.
 
 **Slug:** `atomic-repair`
 
@@ -281,7 +287,7 @@ A current record whose payload cannot be parsed is removed by `delete --ignore-i
 
 ### AC-009: Concurrent Repair Spawns Once
 
-Two concurrent operations on the same missing sandbox produce one repair. The second observes the first's result and does not start a second sandbox process or write a second payload. The test exercises the lock at the seam, not only the happy path.
+Two concurrent operations on the same missing sandbox produce one repair. The second observes the first's result and does not start a second sandbox process or write a second payload. Tests exercise local contention, file contention and recovery, cancellation, retryable error mapping and log context at the lock seam. A contender that exceeds the injected deadline returns `Error::Locked` without retaining either guard. Concurrency and call-order tests prove that create repairs once, delete covers current, corrupt and missing records, pause and resume exclude exec, and sorted bulk pause continues after a locked name.
 
 **Slug:** `concurrent-repair-single-holder`
 
@@ -350,7 +356,7 @@ The selected backend is not ready. Repair is not attempted. The operation return
 **Slug:** `backend-unavailable`
 ### EC-006: Concurrent Calls
 
-Two operations address the same missing sandbox at once. One takes the lock and repairs; the other waits, then observes active. A third call after both sees active and does not repair.
+Two operations address the same missing sandbox at once. One takes the lock and repairs; the other waits within the shared 30-second production deadline, then observes active. A third call after both sees active and does not repair. If the deadline expires, the waiter returns a retryable lock conflict instead of waiting indefinitely.
 
 **Slug:** `concurrent-calls`
 ### EC-007: Repair Spawn Fails
@@ -370,7 +376,7 @@ The record exists and the compute may even be active, but the shared branch is g
 **Slug:** `record-without-branch`
 ### EC-010: Paused Host-Side Operations
 
-`list`, `sandbox-status`, `sandbox-ports`, `pause`, `resume` and `delete` continue to work on a paused sandbox. Upload, download and snapshot do not join and continue. None of them blocks.
+`list`, `sandbox-status`, `sandbox-ports`, `pause`, `resume` and `delete` continue to work on a paused sandbox. Upload, download and snapshot do not join and continue. Mutations use the bounded per-sandbox guard, so none waits indefinitely.
 
 **Slug:** `paused-host-side-operations`
 ### EC-011: Paused Delete

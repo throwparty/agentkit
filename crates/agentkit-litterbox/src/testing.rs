@@ -15,11 +15,77 @@ use crate::sandbox::contract::{
     SandboxAction, SandboxRecord, SandboxStatus, Scope, Workspace,
 };
 use crate::sandbox::environment::{Origin, Provenance, StepProvenance};
-use crate::sandbox::facets::Lifecycle;
+use crate::sandbox::facets::{Forwarding, Lifecycle};
 use crate::sandbox::report::{EgressPosture, Fallback, Readiness, State};
 
 pub mod vcs;
 pub use vcs::TestVcs;
+
+/// Whether an injected failure happens before or after an operation's effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultPoint {
+    /// Fail before changing anything.
+    Before,
+    /// Apply the operation's effects, then fail.
+    After,
+}
+
+/// A call sequence shared by test doubles.
+#[derive(Clone, Default)]
+pub struct CallLog {
+    entries: Arc<Mutex<Vec<String>>>,
+}
+
+impl CallLog {
+    /// Append one operation to the sequence.
+    pub fn record(&self, operation: impl Into<String>) {
+        self.entries
+            .lock()
+            .expect("call log")
+            .push(operation.into());
+    }
+
+    /// Return the operations recorded so far.
+    pub fn entries(&self) -> Vec<String> {
+        self.entries.lock().expect("call log").clone()
+    }
+
+    /// Discard operations used to arrange a test.
+    pub fn clear(&self) {
+        self.entries.lock().expect("call log").clear();
+    }
+}
+
+/// A backend operation gate. Tests release it explicitly instead of sleeping.
+#[derive(Clone)]
+pub struct Gate {
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl Gate {
+    fn new() -> Self {
+        Self {
+            started: Arc::new(tokio::sync::Notify::new()),
+            release: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+
+    /// Wait until the gated operation starts.
+    pub async fn started(&self) {
+        self.started.notified().await;
+    }
+
+    /// Allow the gated operation to finish.
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+
+    async fn wait(&self) {
+        self.started.notify_one();
+        self.release.notified().await;
+    }
+}
 
 /// The resolved steps a test backend stores in its record payload.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -110,6 +176,13 @@ pub struct TestBackend {
     workspace: String,
     refuse_bound: bool,
     unavailable: bool,
+    calls: CallLog,
+    create_gate: Option<Gate>,
+    exec_gate: Option<Gate>,
+    upload_faults: Mutex<Vec<FaultPoint>>,
+    exec_faults: Mutex<Vec<String>>,
+    inspect_faults: Mutex<Vec<String>>,
+    replacement_fault: Mutex<bool>,
 }
 
 impl Default for TestBackend {
@@ -135,44 +208,29 @@ impl TestBackend {
             workspace: "/sandbox".to_string(),
             refuse_bound: false,
             unavailable: false,
+            calls: CallLog::default(),
+            create_gate: None,
+            exec_gate: None,
+            upload_faults: Mutex::new(Vec::new()),
+            exec_faults: Mutex::new(Vec::new()),
+            inspect_faults: Mutex::new(Vec::new()),
+            replacement_fault: Mutex::new(false),
         }
     }
 
     /// A backend whose create always fails, for rollback tests.
     pub fn failing() -> Self {
         Self {
-            records: Mutex::new(Vec::new()),
-            files: Mutex::new(std::collections::HashMap::new()),
-            paused: Mutex::new(std::collections::HashSet::new()),
-            requests: Mutex::new(Vec::new()),
-            deleted: Mutex::new(std::collections::HashSet::new()),
-            delete_log: Mutex::new(Vec::new()),
-            exec_environments: Mutex::new(std::collections::HashMap::new()),
-            support: Vec::new(),
             fail_create: true,
-            provision_failure: None,
-            workspace: "/sandbox".to_string(),
-            refuse_bound: false,
-            unavailable: false,
+            ..Self::new()
         }
     }
 
     /// A backend whose create fails when it reaches the named step.
     pub fn failing_step(identity: &str) -> Self {
         Self {
-            records: Mutex::new(Vec::new()),
-            files: Mutex::new(std::collections::HashMap::new()),
-            paused: Mutex::new(std::collections::HashSet::new()),
-            requests: Mutex::new(Vec::new()),
-            deleted: Mutex::new(std::collections::HashSet::new()),
-            delete_log: Mutex::new(Vec::new()),
-            exec_environments: Mutex::new(std::collections::HashMap::new()),
-            support: Vec::new(),
-            fail_create: false,
             provision_failure: Some(identity.to_string()),
-            workspace: "/sandbox".to_string(),
-            refuse_bound: false,
-            unavailable: false,
+            ..Self::new()
         }
     }
 
@@ -232,6 +290,77 @@ impl TestBackend {
         }
     }
 
+    /// Share a call sequence with another test double.
+    pub fn with_call_log(mut self, calls: CallLog) -> Self {
+        self.calls = calls;
+        self
+    }
+
+    /// The call sequence shared with another test double.
+    pub fn calls(&self) -> CallLog {
+        self.calls.clone()
+    }
+
+    /// Hold the next create until the test releases it.
+    pub fn gate_create(&mut self) -> Gate {
+        let gate = Gate::new();
+        self.create_gate = Some(gate.clone());
+        gate
+    }
+
+    /// Hold every exec until the test releases it.
+    pub fn gate_exec(&mut self) -> Gate {
+        let gate = Gate::new();
+        self.exec_gate = Some(gate.clone());
+        gate
+    }
+
+    /// Fail the next upload at the requested side of its file changes.
+    pub fn fail_next_upload(&self, point: FaultPoint) {
+        self.upload_faults
+            .lock()
+            .expect("test backend lock")
+            .push(point);
+    }
+
+    /// Return the next exec with a nonzero status and this diagnostic.
+    pub fn fail_next_exec(&self, stderr: &str) {
+        self.exec_faults
+            .lock()
+            .expect("test backend lock")
+            .push(stderr.to_string());
+    }
+
+    /// Stop a replacement after its first deleted path.
+    pub fn fail_next_replacement(&self) {
+        *self.replacement_fault.lock().expect("test backend lock") = true;
+    }
+
+    /// Seed one sandbox file.
+    pub fn insert_file(&self, path: &str, contents: &[u8]) {
+        self.files
+            .lock()
+            .expect("test backend lock")
+            .insert(path.to_string(), contents.to_vec());
+    }
+
+    /// Read one sandbox file.
+    pub fn file(&self, path: &str) -> Option<Vec<u8>> {
+        self.files
+            .lock()
+            .expect("test backend lock")
+            .get(path)
+            .cloned()
+    }
+
+    /// Fail the next inspection with this diagnostic.
+    pub fn fail_next_inspect(&self, message: &str) {
+        self.inspect_faults
+            .lock()
+            .expect("test backend lock")
+            .push(message.to_string());
+    }
+
     /// The create requests this backend has seen, in order.
     pub fn requests(&self) -> Vec<CreateRequest> {
         self.requests.lock().expect("test backend lock").clone()
@@ -259,6 +388,65 @@ impl TestBackend {
             .cloned()
     }
 
+    fn apply_replacement(&self, command: &[String]) -> Result<Execution, Error> {
+        let root = &command[4];
+        let incoming = &command[5];
+        let partial =
+            std::mem::take(&mut *self.replacement_fault.lock().expect("test backend lock"));
+        let mut files = self
+            .files
+            .lock()
+            .map_err(|_| Error::failed("test backend lock poisoned"))?;
+        let mut index = 6;
+        let mut records = 0;
+        while index + 1 < command.len() {
+            let operation = command[index].as_str();
+            let relative = &command[index + 1];
+            let target = format!("{root}/{relative}");
+            let prefix = format!("{target}/");
+            files.remove(&target);
+            files.retain(|path, _| !path.starts_with(&prefix));
+            if partial && records == 0 {
+                return Ok(Execution {
+                    exit_code: 1,
+                    stdout: String::new(),
+                    stderr: "injected partial replacement".to_string(),
+                });
+            }
+            records += 1;
+            index += match operation {
+                "link" => 3,
+                _ => 2,
+            };
+        }
+        let prefix = format!("{incoming}/");
+        let moved: Vec<(String, String, Vec<u8>)> = files
+            .iter()
+            .filter_map(|(path, bytes)| {
+                path.strip_prefix(&prefix)
+                    .map(|relative| (path.clone(), format!("{root}/{relative}"), bytes.clone()))
+            })
+            .collect();
+        for (source, target, bytes) in moved {
+            files.remove(&source);
+            files.insert(target, bytes);
+        }
+        Ok(Execution {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+
+    fn take_upload_fault(&self, point: FaultPoint) -> Result<(), Error> {
+        let mut faults = self.upload_faults.lock().expect("test backend lock");
+        if let Some(index) = faults.iter().position(|candidate| *candidate == point) {
+            faults.remove(index);
+            return Err(Error::failed(format!("injected {point:?} upload fault")));
+        }
+        Ok(())
+    }
+
     fn environment_for(&self, sandbox: &SandboxRecord) -> Result<BTreeMap<String, String>, Error> {
         let stored: StoredSteps = sandbox
             .data
@@ -282,10 +470,15 @@ impl Backend for TestBackend {
         request: &'a CreateRequest,
     ) -> BoxFuture<'a, Result<SandboxRecord, Error>> {
         Box::pin(async move {
+            request.workspace.validate()?;
+            self.calls.record(format!("create:{}", request.name));
             self.requests
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
                 .push(request.clone());
+            if let Some(gate) = &self.create_gate {
+                gate.wait().await;
+            }
             if self.unavailable {
                 return Err(Error::Unavailable {
                     backend: "test".to_string(),
@@ -401,11 +594,36 @@ impl Backend for TestBackend {
         command: &'a [String],
     ) -> BoxFuture<'a, Result<Execution, Error>> {
         Box::pin(async move {
+            self.calls.record(format!("exec:{}:start", sandbox.name));
             let environment = self.environment_for(sandbox)?;
             self.exec_environments
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
                 .insert(sandbox.name.clone(), environment);
+            if let Some(gate) = &self.exec_gate {
+                gate.wait().await;
+            }
+            let failure = self
+                .exec_faults
+                .lock()
+                .map_err(|_| Error::failed("test backend lock poisoned"))?
+                .pop();
+            if let Some(stderr) = failure {
+                self.calls.record(format!("exec:{}:end", sandbox.name));
+                return Ok(Execution {
+                    exit_code: 1,
+                    stdout: String::new(),
+                    stderr,
+                });
+            }
+            if command
+                .get(3)
+                .is_some_and(|marker| marker == "litterbox-replace")
+            {
+                let execution = self.apply_replacement(command)?;
+                self.calls.record(format!("exec:{}:end", sandbox.name));
+                return Ok(execution);
+            }
             let script = command.last().cloned().unwrap_or_default();
             if let Some(path) = script.split_whitespace().find(|part| part.starts_with('/')) {
                 let files = self
@@ -423,6 +641,7 @@ impl Backend for TestBackend {
                     name: path.to_string(),
                 });
             }
+            self.calls.record(format!("exec:{}:end", sandbox.name));
             Ok(Execution {
                 exit_code: 0,
                 stdout: "conformance\n".to_string(),
@@ -433,42 +652,49 @@ impl Backend for TestBackend {
 
     fn upload<'a>(
         &'a self,
-        _sandbox: &'a SandboxRecord,
+        sandbox: &'a SandboxRecord,
         source: &'a std::path::Path,
         destination: &'a str,
     ) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
-            if !destination.starts_with(&self.workspace) {
-                return Err(Error::Denied {
-                    operation: format!("upload to {destination}"),
-                    reason: "outside the sandbox workspace".to_string(),
-                });
-            }
-            let mut files = self
-                .files
-                .lock()
-                .map_err(|_| Error::failed("test backend lock poisoned"))?;
-
-            if source.is_dir() {
-                let mut collected = Vec::new();
-                collect_files(source, source, &mut collected)
-                    .map_err(|error| Error::failed(format!("could not read the tree: {error}")))?;
-                for (relative, bytes) in collected {
-                    files.insert(
-                        format!("{destination}/{}", relative.to_string_lossy()),
-                        bytes,
-                    );
+            self.calls.record(format!("upload:{}", sandbox.name));
+            self.take_upload_fault(FaultPoint::Before)?;
+            (|| -> Result<(), Error> {
+                if !destination.starts_with(&self.workspace) {
+                    return Err(Error::Denied {
+                        operation: format!("upload to {destination}"),
+                        reason: "outside the sandbox workspace".to_string(),
+                    });
                 }
-                return Ok(());
-            }
+                let mut files = self
+                    .files
+                    .lock()
+                    .map_err(|_| Error::failed("test backend lock poisoned"))?;
 
-            let name = source
-                .file_name()
-                .ok_or_else(|| Error::failed("the upload path has no file name"))?;
-            let bytes = std::fs::read(source)
-                .map_err(|error| Error::failed(format!("could not read the fixture: {error}")))?;
-            files.insert(format!("{destination}/{}", name.to_string_lossy()), bytes);
-            Ok(())
+                if source.is_dir() {
+                    let mut collected = Vec::new();
+                    collect_files(source, source, &mut collected).map_err(|error| {
+                        Error::failed(format!("could not read the tree: {error}"))
+                    })?;
+                    for (relative, bytes) in collected {
+                        files.insert(
+                            format!("{destination}/{}", relative.to_string_lossy()),
+                            bytes,
+                        );
+                    }
+                    return Ok(());
+                }
+
+                let name = source
+                    .file_name()
+                    .ok_or_else(|| Error::failed("the upload path has no file name"))?;
+                let bytes = std::fs::read(source).map_err(|error| {
+                    Error::failed(format!("could not read the fixture: {error}"))
+                })?;
+                files.insert(format!("{destination}/{}", name.to_string_lossy()), bytes);
+                Ok(())
+            })()?;
+            self.take_upload_fault(FaultPoint::After)
         })
     }
 
@@ -534,6 +760,14 @@ impl Backend for TestBackend {
         sandbox: &'a SandboxRecord,
     ) -> BoxFuture<'a, Result<Inspection, Error>> {
         Box::pin(async move {
+            if let Some(message) = self
+                .inspect_faults
+                .lock()
+                .map_err(|_| Error::failed("test backend lock poisoned"))?
+                .pop()
+            {
+                return Err(Error::failed(message));
+            }
             // The record is the persisted handle, so a fresh backend reads the
             // provenance from it. Only a delete this backend performed makes a
             // record missing.
@@ -576,6 +810,7 @@ impl Backend for TestBackend {
         sandbox: &'a SandboxRecord,
     ) -> BoxFuture<'a, Result<crate::sandbox::contract::Teardown, Error>> {
         Box::pin(async move {
+            self.calls.record(format!("delete:{}", sandbox.name));
             self.records
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
@@ -641,9 +876,19 @@ impl Backend for TestBackend {
     }
 }
 
+impl Forwarding for TestBackend {
+    fn forwards<'a>(
+        &'a self,
+        _sandbox: &'a SandboxRecord,
+    ) -> BoxFuture<'a, Result<Vec<crate::sandbox::contract::Forward>, Error>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
 impl Lifecycle for TestBackend {
     fn pause<'a>(&'a self, sandbox: &'a SandboxRecord) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
+            self.calls.record(format!("pause:{}", sandbox.name));
             self.paused
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
@@ -654,6 +899,7 @@ impl Lifecycle for TestBackend {
 
     fn resume<'a>(&'a self, sandbox: &'a SandboxRecord) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
+            self.calls.record(format!("resume:{}", sandbox.name));
             self.paused
                 .lock()
                 .map_err(|_| Error::failed("test backend lock poisoned"))?
@@ -1019,8 +1265,8 @@ mod tests {
         exercise_failed_create, exercise_lifecycle,
     };
     use crate::sandbox::contract::{
-        Backend, ContributionSort, CreateMode, CreateRequest, ResolvedStep, SandboxRecord,
-        SandboxStatus, Workspace,
+        Backend, ContributionSort, CreateMode, CreateRequest, Error, ResolvedStep, SandboxRecord,
+        SandboxStatus, Workspace, WorkspaceBinding,
     };
     use crate::sandbox::report::State;
 
@@ -1044,6 +1290,19 @@ mod tests {
         exercise_failed_create(&backend)
             .await
             .expect("a failure leaves nothing behind");
+    }
+
+    #[tokio::test]
+    async fn an_empty_bound_mask_is_refused_before_create() {
+        let backend = TestBackend::new();
+        let mut request = request(Vec::new());
+        request.workspace = Workspace::copied("/tmp/checkout");
+        request.workspace.binding = WorkspaceBinding::Bound;
+        request.workspace.masked_paths.clear();
+
+        let error = backend.create(&request).await.expect_err("empty mask");
+        assert!(matches!(error, Error::Misconfigured { .. }), "{error:?}");
+        assert!(error.to_string().contains("metadata mask"), "{error}");
     }
 
     #[test]
@@ -1175,6 +1434,7 @@ mod tests {
             vcs: None,
             merge: None,
             resolution: None,
+            restore: None,
         };
         let dir = tempfile::tempdir().expect("tempdir");
         crate::metadata_store::store_sandbox_at(dir.path(), "demo", &stored).expect("store");

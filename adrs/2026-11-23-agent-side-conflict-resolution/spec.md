@@ -80,13 +80,13 @@ An agent cannot resolve a conflict in the sandbox because the only tree it has i
 
 ### FR-001: The resolution context
 
-Beginning resolution materialises the conflicted revision into `/src` in place of the sandbox branch tree. For Git and for jj under `Copied` the backend writes the tree. For jj under `Bound` it creates a merge commit with `jj new` and the shared and sandbox revisions as parents. No second tree, second sandbox, or extra mount is created. Paths the snapshot filter ignores stay in place.
+Beginning resolution materialises the conflicted revision into `/src` in place of the sandbox branch tree. For Git and for jj under `Copied`, Litterbox first persists the complete resolution with phase `publishing`, then uploads the recorded conflict revision, then changes the phase to `resolving`. For jj under `Bound` it creates a merge commit with `jj new` and the shared and sandbox revisions as parents. No second tree, second sandbox, or extra mount is created. Paths the snapshot filter ignores stay in place. A begin that finds no conflict abandons the backend merge without uploading or rewriting a copied workspace.
 
 **Slug:** `resolution-context`
 
 ### FR-002: Beginning is a tool
 
-`sandbox-reconcile` gains an action. `begin` fails when the shared branch tip already carries a conflict, because that commit belongs to the user and Litterbox resolves only the merge it creates. Otherwise it snapshots the workspace, materialises the merge, and reports the revision it started from. It fails when a resolution is already open for the sandbox and names the revision of the open one.
+`sandbox-reconcile` gains an action. `begin` fails when the shared branch tip already carries a conflict, because that commit belongs to the user and Litterbox resolves only the merge it creates. Otherwise it snapshots the workspace, materialises the merge, and reports the revision it started from. When a `publishing` record is already present, `begin` retries the recorded conflict upload and phase update without snapshotting or recreating the merge. This retry also runs when the previous upload landed before its error was reported. It fails when a `resolving` resolution is already open for the sandbox and names the revision of the open one. Publication and phase-update failures retain the `publishing` record and name retrying `begin` or abandoning as the remedies.
 
 **Slug:** `begin-resolution`
 
@@ -98,7 +98,7 @@ Beginning resolution materialises the conflicted revision into `/src` in place o
 
 ### FR-004: The three sides
 
-`read` accepts an optional side for a path under resolution: `base`, `ours` or `theirs`. The backend answers from that revision. A side the revision does not carry fails with an error naming the absent side. This gives the agent the three versions a three-way merge needs without a second tree.
+`read` accepts an optional side for a path under resolution: `base`, `ours` or `theirs`. The backend answers from the recorded conflict revision. A side the revision does not carry fails with an error naming the absent side, while an empty file returns empty content. This gives the agent the three versions a three-way merge needs without a second tree. When an open legacy record lacks `conflict` or `theirs`, the read refuses instead of substituting the live working-copy tip; FR-015 names the recovery.
 
 **Slug:** `conflict-sides`
 
@@ -110,7 +110,7 @@ Every MCP tool that mutates a sandbox appends the workspace block. While a resol
 
 ### FR-006: Finishing
 
-`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. When it does not, Litterbox performs the write. For a divergence, on either backend, it advances the shared branch to the revision under resolution with a compare-and-swap against the tip the plan read, then records that revision as `synced`; the revision descends from both tips, so no second commit is minted. The agent writes no ref.
+`sandbox-reconcile` with `finish` asks the backend whether the working copy still reports conflicts. When it does, the call fails and names the paths. After validating that the record contains both `conflict` and `theirs`, and after finding the working copy clean, Litterbox persists phase `finishing` and that exact resolved revision before any ref write. For a divergence, on either backend, it advances the shared branch to the recorded revision with a compare-and-swap against the tip the plan read, ensures the sandbox tip names that revision, sets `synced` to it, and clears the resolution record. The revision descends from both tips, so no second commit is minted. The agent writes no ref. A retry reads the `finishing` record and uses its resolved revision even if the mutable working copy has moved. It skips advance only when the shared tip already equals the resolved revision, and always performs the remaining idempotent steps. A post-write failure names retrying `finish`; a genuine compare-and-swap race names `abandon` followed by a fresh `begin`. `finish` refuses a `publishing` record and directs the caller to retry `begin` or use a recovery exit.
 
 **Slug:** `finish-resolution`
 
@@ -122,7 +122,7 @@ Before the write, `finish` reports how the resolved tree differs from each side:
 
 ### FR-008: Abandoning
 
-`sandbox-reconcile` with `abandon` rebuilds the merge from its recorded parents and materialises it again, or restores the sandbox branch tree when no merge was needed. It runs no repository-wide operation and no operation log restore.
+`sandbox-reconcile` with `abandon` rebuilds the merge from its recorded parents and materialises it again, or restores the sandbox branch tree when no merge was needed. It runs no repository-wide operation and no operation log restore. It refuses a legacy record that lacks `conflict` or `theirs` before resetting the working copy or writing a ref. Its remedy is explicit restore with both discard flags followed by a fresh `begin`, not an abandon-and-rebegin loop.
 
 **Slug:** `abandon-resolution`
 
@@ -140,7 +140,7 @@ Under `Bound` the resolution revision is created with `jj new` and never by edit
 
 ### FR-011: Tracking the introducing revision
 
-Resolution tracks the revision it began from by position, through the ref it came from or the parent chain. It never stores the commit id across a resolution, because resolving rewrites the revision and the old id keeps reporting a conflict.
+While the agent edits, resolution tracks the revision it began from by position, through the ref it came from or the parent chain. It does not keep using the original conflict commit id, because resolving rewrites that revision and the old id keeps reporting a conflict. Once the working copy is clean, `finish` stores the new resolved commit id in the `finishing` record so every retry uses the same clean revision.
 
 **Slug:** `introducing-commit`
 
@@ -152,15 +152,21 @@ Resolution tracks the revision it began from by position, through the ref it cam
 
 ### FR-013: Snapshots during resolution
 
-Tools that change `/src` still snapshot. During resolution the snapshot commits to the revision under resolution rather than to the shared branch, so the agent's edits are the resolution.
+Tools that change `/src` still snapshot during the `resolving` phase. The snapshot commits to the revision under resolution rather than to the shared branch, so the agent's edits are the resolution. Ordinary exec and snapshot operations refuse the `publishing` phase so they cannot observe or commit a partially published workspace. Abandon, guarded delete, and explicit restore remain recovery exits.
 
 **Slug:** `snapshot-during-resolution`
 
 ### FR-014: The open resolution
 
-An open resolution is recorded on the sandbox with the `synced` revision it began from and the sandbox branch tip it replaced. The record survives a restart, is cleared by `finish` and `abandon`, and is removed when the sandbox is deleted. The revision under resolution is read from the working copy on every operation and is never stored, because resolving rewrites it; the recorded sandbox tip is a parent of that revision and resolving never rewrites it.
+An open resolution is recorded on the sandbox with its phase, the `synced` revision it began from, the sandbox branch tip it replaced, the conflict revision, and the shared tip used for the final compare-and-swap. The phase is `publishing` until copied-workspace publication succeeds, `resolving` while the agent edits, and `finishing` while the final refs and record are updated. The `finishing` record also stores the clean resolved revision before advance. A legacy record with no phase reads as `resolving` without rewriting the record. The record survives a restart, is cleared by `finish` and `abandon`, and is removed when the sandbox is deleted. While the phase is `resolving`, the revision under resolution is read from the working copy on every operation and is never stored, because resolving rewrites it; the recorded sandbox tip is a parent of that revision and resolving never rewrites it.
 
 **Slug:** `open-resolution`
+
+### FR-015: Legacy records without compare-and-swap facts
+
+Loading a record that predates `conflict` or `theirs` leaves the file unchanged and does not invent a migration. An absent phase still reads as `resolving`. `finish`, `abandon`, and conflict-side reads refuse such a record before any write rather than using a live shared tip or saved sandbox tip. The error names the missing fields and directs the caller to run `litterbox restore <name> <step> --discard-resolution --discard-work`, then begin again. Explicit restore does not require those facts: it replaces the refs, clears the legacy resolution, and permits a fresh begin that records complete CAS facts. Empty side fields and genuinely empty side content are distinct; the former is an incomplete record and the latter is valid content.
+
+**Slug:** `legacy-resolution-cas-facts`
 
 ## Non-functional Requirements
 
@@ -184,7 +190,7 @@ The conflict report is bounded by the number of conflicted paths. It never carri
 
 ### NFR-004: No lost writes
 
-The final branch move is a compare-and-swap against the tip the plan read. A tip that moves under a `finish` is abandoned and replanned a bounded number of times, then the operation fails naming both tips.
+The final branch move is a compare-and-swap against the recorded shared tip. A `finishing` record makes advance, sandbox-tip and synced updates, and record clearing resumable without advancing the branch twice. A failure after any write says to retry `finish`. A genuine compare-and-swap race leaves the record intact and names `abandon` before a fresh `begin`; it never recommends a second `begin` while the old resolution is still open. No finish path substitutes a live shared tip for a missing recorded `theirs`, because doing so would make the compare-and-swap succeed against a revision the resolution never saw.
 
 **Slug:** `no-lost-writes`
 
@@ -244,21 +250,33 @@ Call every MCP tool involved in resolution and confirm no file, ref or directory
 
 **Slug:** `gates-pass`
 
+### AC-009: Finish resumes after every write
+
+Inject a failure before and after advance, sandbox-tip update, synced update, and record clearing. Reload the resolution record and reconstruct the resolver before each retry. Every case converges with the shared branch, sandbox branch, and `synced` at the recorded resolved revision and no open record. Advance lands at most once, including when an error arrives after the ref moved and when the mutable working copy points somewhere else on retry.
+
+**Slug:** `finish-resumable`
+
+### AC-010: A legacy resolution has a safe escape
+
+Load a record whose `conflict` and `theirs` fields are absent. Loading does not rewrite it. `finish`, `abandon`, and each conflict-side read refuse before any ref or record write and name explicit restore with both discard flags. An empty side file still reads as empty content when the record is complete. Restore with `--discard-resolution --discard-work` clears the legacy record, and a fresh `begin` then writes a complete record. No refusal recommends abandoning the same record that abandon just refused.
+
+**Slug:** `legacy-resolution-restore-escape`
+
 ## Edge Cases
 
 ### EC-001: Beginning with no conflict
 
-Calling `begin` when the sandbox branch and the shared branch agree, or when they disagree without a merge conflict, fails and reports the state instead of materialising a tree.
+Calling `begin` when the sandbox branch and the shared branch agree, or when they disagree without a merge conflict, fails and reports the state instead of materialising a tree. The backend merge is abandoned, and a copied workspace is not uploaded or rewritten.
 
 **Slug:** `begin-without-conflict`
 ### EC-002: The branch moves during resolution
 
-A `finish` against a branch tip the plan did not read is abandoned and replanned. The resolution in `/src` survives, and the operation reports the new tip.
+A `finish` compare-and-swap against a branch tip the plan did not read fails without writing the resolution and names `abandon` followed by a fresh `begin`. The resolution in `/src` survives. A failure after a ref write instead leaves a `finishing` record for retry; the retry uses the recorded resolved revision and completes only the steps still needed.
 
 **Slug:** `branch-moves-during-resolution`
 ### EC-003: The agent stops mid-resolution
 
-A resolution left open across operations keeps reporting conflicted. Snapshots continue on the revision under resolution, and the shared branch stays where it was.
+A resolution left open across operations keeps reporting conflicted. During `resolving`, snapshots continue on the revision under resolution, and the shared branch stays where it was. During `publishing`, ordinary exec and snapshot operations refuse until `begin` retries publication or a recovery exit clears the record.
 
 **Slug:** `stalled-resolution`
 ### EC-004: Deleting during resolution
@@ -278,7 +296,7 @@ Under `Copied` the sandbox holds no `.jj`. Resolution writes the conflicted tree
 **Slug:** `copied-resolution`
 ### EC-007: A stale revision id
 
-An operation that held a commit id from before a resolution resolves the revision by ref or parent chain. It must not report the stale revision as conflicted.
+An operation that held the original conflict commit id from before a resolution resolves the current working revision by ref or parent chain. It must not report the stale conflict revision as the current resolution. The clean revision stored by `finishing` is the exception: it is captured after resolution and remains the retry target.
 
 **Slug:** `stale-revision`
 ### EC-008: A conflict with no base
@@ -288,7 +306,13 @@ An add on both sides has no base. `read` reports the base as absent for that pat
 **Slug:** `no-base-side`
 ### EC-009: A second begin
 
-A second `begin` for a sandbox with an open resolution fails and names the revision of the open one. It does not overwrite the working copy.
+A second `begin` for a sandbox with a `resolving` resolution fails and names the revision of the open one. It does not overwrite the working copy. A `publishing` record instead makes `begin` retry only the recorded publication and phase update.
 
 **Slug:** `second-begin`
+
+### EC-010: A legacy record lacks durable sides
+
+A record with no `conflict` or `theirs` remains readable and unchanged on disk, but finish, abandon, and side reads refuse its unsafe fallbacks. Explicit restore with both discard flags is the escape. It clears the old resolution without consulting the missing fields, after which a fresh begin records the current conflict and shared tips.
+
+**Slug:** `legacy-missing-sides`
 

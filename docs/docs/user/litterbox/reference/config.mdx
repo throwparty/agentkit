@@ -199,6 +199,11 @@ deliberate removal rather than a fallback to the project. Keep it untracked: it
 describes this checkout, not the machine.
 
 ```toml
+# The VCS that owns this checkout's sandboxes: "git" or "jj". Required for
+# commands that name no sandbox, such as `create` and `list`.
+[vcs]
+tool = "git"
+
 # One section per VCS tool, in that tool's own vocabulary.
 [vcs.git]
 # "remote" (the default) keeps snapshots in an isolated bare clone; "direct"
@@ -248,6 +253,15 @@ this file. A binding the selected VCS cannot honour is refused when the
 configuration is validated, before any sandbox is created, and never falls back
 to a copy. The choice is recorded per sandbox, so a later change affects only
 new sandboxes: `litterbox list`, `delete`, `pause` and `resume` never read it.
+
+`[vcs] tool` selects the VCS for commands that name no sandbox (`create`,
+`list`, `doctor`, `backends`, `pause --all`). A command that names a sandbox
+uses the tool its record carries, so a Git sandbox stays reachable after the
+checkout switches to jj and the reverse. A record whose tool has no backend is
+refused before any work starts. The record's tool also selects its
+`[vcs.git]` or `[vcs.jj]` section, so both sections can be present at once. A
+Git record also carries where its branch lives, so `snapshot-mode` is read
+from the record and the section only configures new sandboxes.
 
 A masked path is hidden, not removed. Bubblewrap puts a tmpfs over a directory
 and binds an empty file over a file; Docker binds an empty read-only directory

@@ -1,0 +1,32 @@
+   Compiling agentkit-litterbox v0.1.0 (/home/lukecarrier/.local/share/opencode/worktree/e7245e/jj-history-sync-feedback/crates/agentkit-litterbox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.25s
+     Running unittests src/lib.rs (target/debug/deps/agentkit_litterbox-0b44f0045d3a438c)
+
+running 1 test
+test compose::tests::jj_orchestrator_snapshots_restores_and_adopts_history ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 848 filtered out; finished in 5.98s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src/lib.rs (target/debug/deps/agentkit_litterbox-0b44f0045d3a438c)
+
+running 1 test
+test orchestrator::service::seam_tests::a_divergence_records_pending_and_holds_the_branch ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 848 filtered out; finished in 0.01s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+     Running unittests src/lib.rs (target/debug/deps/agentkit_litterbox-0b44f0045d3a438c)
+
+running 1 test
+test orchestrator::service::seam_tests::a_conflicted_shared_tip_refuses_before_the_workspace_is_touched ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 848 filtered out; finished in 0.01s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
+     Running unittests src/lib.rs (target/debug/deps/agentkit_litterbox-0b44f0045d3a438c)
+
+running 1 test
+test vcs::jj::tests::staging_matches_merge_tree_and_discards ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 848 filtered out; finished in 2.53s

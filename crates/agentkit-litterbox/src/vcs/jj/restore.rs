@@ -1,15 +1,15 @@
-use crate::vcs::{Restored, Revision, Vcs};
+use crate::vcs::{Restored, Revision, TreeId, Vcs};
 
-use super::{Error, JjVcs, ops};
+use super::{JjVcs, ops};
+use crate::vcs::Error;
 
-/// Add one commit on the shared branch whose tree is `target`, then move the
-/// sandbox working copy and `synced` to it.
-pub(super) fn restore(
+/// Check every backend precondition before the orchestrator discards work.
+pub(super) fn preflight(
     vcs: &JjVcs,
     workspace: &crate::vcs::Workspace,
     sandbox: &str,
     target: &Revision,
-) -> Result<Restored, Error> {
+) -> Result<(Revision, TreeId), Error> {
     let path = vcs.workspace(sandbox);
     if !path.is_dir() {
         return Err(Error::Backend {
@@ -27,18 +27,29 @@ pub(super) fn restore(
             message: "the shared commit is conflicted; resolve it first".to_string(),
         });
     }
-
-    let target_text = target.as_str();
     let target_tree = vcs.tree(target)?;
-    let tip_tree = vcs.tree(&tip)?;
-    let sandbox_tip = vcs.sandbox_tip(workspace)?;
-    let sandbox_tree = vcs.tree(&sandbox_tip)?;
+    Ok((tip, target_tree))
+}
 
-    if tip_tree == target_tree
-        && sandbox_tree == target_tree
-        && vcs.is_ancestor(&tip, &sandbox_tip)?
-    {
-        vcs.set_synced(workspace, &tip)?;
+/// Add one commit on the shared branch whose tree is `target`, then move the
+/// sandbox working copy and `synced` to it.
+pub(super) fn restore(
+    vcs: &JjVcs,
+    workspace: &crate::vcs::Workspace,
+    sandbox: &str,
+    target: &Revision,
+) -> Result<Restored, Error> {
+    let path = vcs.workspace(sandbox);
+    let (tip, target_tree) = preflight(vcs, workspace, sandbox, target)?;
+    let target_text = target.as_str();
+    let tip_tree = vcs.tree(&tip)?;
+    if tip_tree == target_tree {
+        // The trees match, but the bound working copy can still carry pending
+        // edits. Reset it to the requested tree so `--discard-work` really
+        // discards them.
+        vcs.write_sandbox(sandbox, tip.as_str())?;
+        ops::jj_ok(vcs.runner(), &path, &["new", tip.as_str()])?;
+        vcs.write_synced(sandbox, tip.as_str())?;
         return Ok(Restored {
             revision: tip,
             created: false,
@@ -50,19 +61,18 @@ pub(super) fn restore(
         workspace.branch().as_str(),
         target_text
     );
-    ops::jj_ok(&path, &["new", tip.as_str(), "-m", &message])?;
-    ops::jj_ok(&path, &["restore", "--from", target_text])?;
-    let commit = ops::commit_id(&path, "@")?;
-    ops::jj_ok(
-        &vcs.root,
-        &[
-            "bookmark",
-            "set",
-            workspace.branch().as_str(),
-            "-r",
-            &commit,
-        ],
-    )?;
+    ops::jj_ok(vcs.runner(), &path, &["new", tip.as_str(), "-m", &message])?;
+    ops::jj_ok(vcs.runner(), &path, &["restore", "--from", target_text])?;
+    let commit = ops::commit_id(vcs.runner(), &path, "@")?;
+    // Publish with the expected tip. An external push since the read above
+    // must surface as a race rather than being overwritten by a commit
+    // parented on the old tip.
+    let reference = format!("refs/heads/{}", workspace.branch().as_str());
+    vcs.update_shared_ref(&reference, &commit, tip.as_str())?;
+    // The restore commit is now both the shared and the sandbox tip. Start a
+    // fresh child so editing the workspace cannot rewrite either.
+    vcs.write_sandbox(sandbox, &commit)?;
+    ops::jj_ok(vcs.runner(), &path, &["new", commit.as_str()])?;
     vcs.write_synced(sandbox, &commit)?;
 
     Ok(Restored {

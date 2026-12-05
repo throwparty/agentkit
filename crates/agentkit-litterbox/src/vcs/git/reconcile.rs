@@ -5,8 +5,8 @@
 //! with an empty hooks path.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
+use crate::process::CommandOutput;
 use crate::vcs::{Error as VcsError, Finished, Report, Revision, Staged};
 
 /// Where a sandbox's staging worktree lives.
@@ -15,19 +15,30 @@ pub(crate) fn worktree_path(root: &Path, project: &str, sandbox: &str) -> PathBu
 }
 
 /// Run `git` in `repo` with hooks disabled.
-fn git(repo: &Path, args: &[&str]) -> Result<Output, VcsError> {
+fn git(repo: &Path, args: &[&str]) -> Result<CommandOutput, VcsError> {
+    git_with(repo, &[], args)
+}
+
+fn git_with(
+    repo: &Path,
+    identity: &[(&str, &str)],
+    args: &[&str],
+) -> Result<CommandOutput, VcsError> {
     let hooks = tempfile::tempdir().map_err(VcsError::Io)?;
-    Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .arg("-c")
-        .arg(format!("core.hooksPath={}", hooks.path().display()))
-        .args(args)
-        .output()
-        .map_err(|error| VcsError::Backend {
-            operation: "run git".to_string(),
-            message: format!("could not run git: {error}"),
-        })
+    let mut command = vec![
+        "-C".to_string(),
+        repo.display().to_string(),
+        "-c".to_string(),
+        format!("core.hooksPath={}", hooks.path().display()),
+    ];
+    for (key, value) in identity {
+        command.extend(["-c".to_string(), format!("{key}={value}")]);
+    }
+    command.extend(args.iter().map(|arg| (*arg).to_string()));
+    crate::vcs::git_common::command::run(None, &command).map_err(|error| VcsError::Backend {
+        operation: "run git".to_string(),
+        message: format!("could not run git: {error}"),
+    })
 }
 
 /// The identity a synthetic commit is authored with.
@@ -56,38 +67,18 @@ fn identity(repo: &Path) -> (String, String) {
 }
 
 /// Run `git` with an explicit author and committer identity.
-fn git_as(
-    repo: &Path,
-    name: &str,
-    email: &str,
-    args: &[&str],
-) -> Result<Output, VcsError> {
-    let hooks = tempfile::tempdir().map_err(VcsError::Io)?;
-    Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .arg("-c")
-        .arg(format!("core.hooksPath={}", hooks.path().display()))
-        .arg("-c")
-        .arg(format!("user.name={name}"))
-        .arg("-c")
-        .arg(format!("user.email={email}"))
-        .args(args)
-        .output()
-        .map_err(|error| VcsError::Backend {
-            operation: "run git".to_string(),
-            message: format!("could not run git: {error}"),
-        })
+fn git_as(repo: &Path, name: &str, email: &str, args: &[&str]) -> Result<CommandOutput, VcsError> {
+    git_with(repo, &[("user.name", name), ("user.email", email)], args)
 }
 
-fn failed(operation: &str, output: &Output) -> VcsError {
+fn failed(operation: &str, output: &CommandOutput) -> VcsError {
     VcsError::Backend {
         operation: operation.to_string(),
         message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
     }
 }
 
-fn text(output: &Output) -> String {
+fn text(output: &CommandOutput) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
@@ -133,7 +124,7 @@ pub(crate) fn begin(
             "litterbox: resolve the divergence",
         ],
     )?;
-    if !commit.status.success() {
+    if !commit.success() {
         return Err(failed("create the conflict revision", &commit));
     }
     Ok(Revision::new(text(&commit)))
@@ -147,13 +138,17 @@ pub(crate) fn begin(
 pub(crate) fn marker_conflicts(
     repo: &Path,
     revision: &str,
+    base: Option<&str>,
 ) -> Result<Vec<crate::vcs::Conflict>, VcsError> {
-    let output = git(
+    // List the paths with markers first, NUL-delimited so a colon in a path
+    // is not a field separator, then scan each file's content through `show`.
+    let listed = git(
         repo,
         &[
             "grep",
             "--no-color",
-            "-n",
+            "-z",
+            "-l",
             "-I",
             "-E",
             r"^(<<<<<<<|\|\|\|\|\|\|\|)",
@@ -162,35 +157,43 @@ pub(crate) fn marker_conflicts(
             ".",
         ],
     )?;
-    if !output.status.success() && output.status.code() != Some(1) {
-        return Err(failed("scan the revision for conflict markers", &output));
+    if !listed.success() && listed.status != 1 {
+        return Err(failed("scan the revision for conflict markers", &listed));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+
     let mut found: Vec<crate::vcs::Conflict> = Vec::new();
-    for line in stdout.lines() {
-        let mut parts = line.splitn(4, ':');
-        let (_, path, _, content) = (parts.next(), parts.next(), parts.next(), parts.next());
-        let (Some(path), Some(content)) = (path, content) else {
+    for record in listed.stdout.split(|byte| *byte == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(record);
+        let Some((_, path)) = text.split_once(':') else {
             continue;
         };
-        let entry = found
-            .iter_mut()
-            .find(|conflict| conflict.path == Path::new(path));
-        if content.starts_with("<<<<<<<") {
-            match entry {
-                Some(conflict) => conflict.hunks += 1,
-                None => found.push(crate::vcs::Conflict {
-                    path: PathBuf::from(path),
-                    hunks: 1,
-                    sides: 2,
-                    base: false,
-                }),
-            }
-        } else if content.starts_with("|||||||")
-            && let Some(conflict) = entry
-        {
-            conflict.base = true;
+        let shown = match git(repo, &["show", &format!("{revision}:{path}")]) {
+            Ok(output) if output.success() => output,
+            _ => continue,
+        };
+        let content = String::from_utf8_lossy(&shown.stdout);
+        let hunks = content
+            .lines()
+            .filter(|line| line.starts_with("<<<<<<<"))
+            .count();
+        if hunks == 0 {
+            continue;
         }
+        // The base is available when the path exists in the tree the conflict
+        // was built against. A diff3 marker is a presentation choice.
+        let base = base.is_some_and(|base| {
+            git(repo, &["cat-file", "-e", &format!("{base}:{path}")])
+                .is_ok_and(|output| output.success())
+        });
+        found.push(crate::vcs::Conflict {
+            path: PathBuf::from(path),
+            hunks,
+            sides: 2,
+            base,
+        });
     }
     Ok(found)
 }
@@ -233,9 +236,9 @@ pub(crate) fn report(
         ],
     )?;
 
-    let conflicts = match output.status.code() {
-        Some(0) => Vec::new(),
-        Some(1) => conflict_paths(&String::from_utf8_lossy(&output.stdout)),
+    let conflicts = match output.status {
+        0 => Vec::new(),
+        1 => conflict_paths(&String::from_utf8_lossy(&output.stdout)),
         _ => return Err(failed("report the divergence", &output)),
     };
 
@@ -287,7 +290,7 @@ pub(crate) fn stage(
             branch.as_str(),
         ],
     )?;
-    if !added.status.success() {
+    if !added.success() {
         return Err(failed("create the staging worktree", &added));
     }
 
@@ -305,27 +308,60 @@ fn stage_in(
     branch: &Revision,
     sandbox: &Revision,
 ) -> Result<Staged, VcsError> {
+    let merge_base = format!("--merge-base={}", synced.as_str());
     let merged = git(
         path,
         &[
-            "read-tree",
-            "-m",
-            synced.as_str(),
+            "merge-tree",
+            "--write-tree",
+            &merge_base,
             branch.as_str(),
             sandbox.as_str(),
         ],
     )?;
-    if !merged.status.success() {
-        return Err(failed("merge the sandbox branch", &merged));
-    }
+    match merged.status {
+        // A clean content merge: write its tree into the worktree. `read-tree
+        // -m` below only knows tree/index merges and would leave stages for
+        // edits that merge cleanly.
+        0 => {
+            let tree = String::from_utf8_lossy(&merged.stdout)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let written = git(path, &["read-tree", "-u", "--reset", &tree])?;
+            if !written.success() {
+                return Err(failed("write the merged tree", &written));
+            }
+        }
+        // Genuine conflicts: populate index stages and the conflicted working
+        // tree so the user can resolve them.
+        1 => {
+            let merged = git(
+                path,
+                &[
+                    "read-tree",
+                    "-m",
+                    synced.as_str(),
+                    branch.as_str(),
+                    sandbox.as_str(),
+                ],
+            )?;
+            if !merged.success() {
+                return Err(failed("merge the sandbox branch", &merged));
+            }
 
-    let checked_out = git(path, &["checkout", "--conflict=merge", "--", "."])?;
-    if !checked_out.status.success() {
-        return Err(failed("write the conflicted working tree", &checked_out));
+            let checked_out = git(path, &["checkout", "--conflict=merge", "--", "."])?;
+            if !checked_out.success() {
+                return Err(failed("write the conflicted working tree", &checked_out));
+            }
+        }
+        _ => return Err(failed("merge the sandbox branch", &merged)),
     }
 
     let git_dir = git(path, &["rev-parse", "--git-dir"])?;
-    if !git_dir.status.success() {
+    if !git_dir.success() {
         return Err(failed("find the worktree git dir", &git_dir));
     }
     let git_dir = PathBuf::from(text(&git_dir));
@@ -346,7 +382,7 @@ fn stage_in(
     .map_err(VcsError::Io)?;
 
     let unmerged = git(path, &["diff", "--name-only", "--diff-filter=U"])?;
-    if !unmerged.status.success() {
+    if !unmerged.success() {
         return Err(failed("list the conflicts", &unmerged));
     }
     let conflicts = String::from_utf8_lossy(&unmerged.stdout)
@@ -364,7 +400,7 @@ fn stage_in(
 /// Whether any worktree holds `refs/heads/<branch>`.
 fn worktree_holds(repo: &Path, branch: &str) -> Result<bool, VcsError> {
     let output = git(repo, &["worktree", "list", "--porcelain"])?;
-    if !output.status.success() {
+    if !output.success() {
         return Err(failed("list worktrees", &output));
     }
     let wanted = format!("branch refs/heads/{branch}");
@@ -379,6 +415,7 @@ pub(crate) fn finish(
     path: &Path,
     branch: &str,
     branch_tip: &Revision,
+    sandbox_tip: &Revision,
     temp_branch: &str,
 ) -> Result<Finished, VcsError> {
     if !path.is_dir() {
@@ -393,11 +430,11 @@ pub(crate) fn finish(
     })?;
 
     let status = git(path, &["status", "--porcelain"])?;
-    if !status.status.success() {
+    if !status.success() {
         return Err(failed("read the staging worktree", &status));
     }
     let unmerged = git(path, &["diff", "--name-only", "--diff-filter=U"])?;
-    if !unmerged.status.success() {
+    if !unmerged.success() {
         return Err(failed("read the staging worktree", &unmerged));
     }
     if !status.stdout.is_empty() || !unmerged.stdout.is_empty() {
@@ -408,17 +445,47 @@ pub(crate) fn finish(
     }
 
     let head = git(path, &["rev-parse", "HEAD"])?;
-    if !head.status.success() {
+    if !head.success() {
         return Err(failed("read the merge commit", &head));
     }
     let head = text(&head);
+
+    // `status --porcelain` can be empty while MERGE_HEAD is still present, for
+    // example when the chosen tree equals the branch's original tree. Reject
+    // that, and require a real merge commit whose first parent is the branch
+    // and whose second is the sandbox revision captured at staging.
+    let merge_head = git(path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])?;
+    if merge_head.success() {
+        return Err(VcsError::Backend {
+            operation: "finish the merge".to_string(),
+            message: "the staging worktree still has an unfinished merge".to_string(),
+        });
+    }
+    let first_parent = git(path, &["rev-parse", "HEAD^1"])?;
+    if !first_parent.success() || text(&first_parent) != branch_tip.as_str() {
+        return Err(VcsError::Backend {
+            operation: "finish the merge".to_string(),
+            message: format!(
+                "the staged commit's first parent is not the shared branch tip {branch_tip}"
+            ),
+        });
+    }
+    let second_parent = git(path, &["rev-parse", "HEAD^2"])?;
+    if !second_parent.success() || text(&second_parent) != sandbox_tip.as_str() {
+        return Err(VcsError::Backend {
+            operation: "finish the merge".to_string(),
+            message: format!(
+                "the staged commit's second parent is not the sandbox revision {sandbox_tip}"
+            ),
+        });
+    }
 
     if head != branch_tip.as_str() {
         let contains = git(
             repo,
             &["merge-base", "--is-ancestor", branch_tip.as_str(), &head],
         )?;
-        if !contains.status.success() {
+        if !contains.success() {
             return Err(VcsError::Backend {
                 operation: "finish the merge".to_string(),
                 message: format!("the merge commit {head} does not descend from {branch_tip}"),
@@ -442,7 +509,7 @@ pub(crate) fn finish(
                 branch_tip.as_str(),
             ],
         )?;
-        if !moved.status.success() {
+        if !moved.success() {
             return Err(failed("move the branch", &moved));
         }
     }

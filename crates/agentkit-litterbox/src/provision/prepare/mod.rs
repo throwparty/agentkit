@@ -1,7 +1,8 @@
 //! Preparing a host step: checks, environment capture and the store view.
 //!
-//! This is the only module that spawns a process. The orchestrator is its only
-//! caller; the doctor uses [`check`], which never evaluates the shell hook.
+//! Process execution lives in [`crate::process`]. The orchestrator is this
+//! module's only caller; the doctor uses [`check`], which never evaluates the
+//! shell hook.
 
 pub mod checks;
 pub mod closure;
@@ -196,6 +197,7 @@ mod tests {
             status: 0,
             stdout: stdout.as_bytes().to_vec(),
             stderr: Vec::new(),
+            ..CommandOutput::default()
         }
     }
 
@@ -204,6 +206,7 @@ mod tests {
             status: 0,
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
+            ..CommandOutput::default()
         }
     }
 
@@ -212,6 +215,7 @@ mod tests {
             status: 1,
             stdout: Vec::new(),
             stderr: stderr.as_bytes().to_vec(),
+            ..CommandOutput::default()
         }
     }
 

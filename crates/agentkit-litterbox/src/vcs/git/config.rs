@@ -6,7 +6,6 @@
 
 use serde::Deserialize;
 use std::path::Path;
-use std::process::Command;
 
 use crate::domain::{SandboxError, ScmMode};
 use crate::sandbox::contract::WorkspaceBinding;
@@ -45,40 +44,51 @@ impl GitVcsConfig {
 /// replaced on every call, so an empty or absent string clears the previous
 /// settings. Git validates the string before it is installed.
 pub fn apply_config(store: &Path, config: Option<&str>) -> Result<(), SandboxError> {
+    let lock_path = store.with_extension("litterbox.config.lock");
     let overlay = store.join("litterbox.config");
-    let temporary = store.join("litterbox.config.tmp");
-    std::fs::write(&temporary, config.unwrap_or("")).map_err(SandboxError::Io)?;
-
-    let checked = Command::new("git")
-        .arg("config")
-        .arg("--file")
-        .arg(&temporary)
-        .arg("--list")
-        .output()
-        .map_err(SandboxError::Io)?;
-    if !checked.status.success() {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(SandboxError::Config(format!(
-            "vcs.git config is not valid: {}",
-            String::from_utf8_lossy(&checked.stderr).trim()
-        )));
-    }
-
-    std::fs::rename(&temporary, &overlay).map_err(SandboxError::Io)?;
-    let overlay = overlay.canonicalize().map_err(SandboxError::Io)?;
-    let installed = Command::new("git")
-        .arg("--git-dir")
-        .arg(store)
-        .args(["config", "--replace-all", "include.path"])
-        .arg(&overlay)
-        .output()
-        .map_err(SandboxError::Io)?;
-    if !installed.status.success() {
-        return Err(SandboxError::Config(format!(
-            "vcs.git config could not be installed: {}",
-            String::from_utf8_lossy(&installed.stderr).trim()
-        )));
-    }
+    crate::vcs::config::replace_locked::<SandboxError>(
+        &lock_path,
+        &overlay,
+        config.unwrap_or(""),
+        crate::vcs::config::ReplacePolicy::Always,
+        |temporary| {
+            let args = vec![
+                "config".to_string(),
+                "--file".to_string(),
+                temporary.display().to_string(),
+                "--list".to_string(),
+            ];
+            let checked =
+                crate::vcs::git_common::command::run(None, &args).map_err(SandboxError::Config)?;
+            if !checked.success() {
+                return Err(SandboxError::Config(format!(
+                    "vcs.git config is not valid: {}",
+                    String::from_utf8_lossy(&checked.stderr).trim()
+                )));
+            }
+            Ok(())
+        },
+        |overlay| {
+            let overlay = overlay.canonicalize().map_err(SandboxError::Io)?;
+            let args = vec![
+                "--git-dir".to_string(),
+                store.display().to_string(),
+                "config".to_string(),
+                "--replace-all".to_string(),
+                "include.path".to_string(),
+                overlay.display().to_string(),
+            ];
+            let installed =
+                crate::vcs::git_common::command::run(None, &args).map_err(SandboxError::Config)?;
+            if !installed.success() {
+                return Err(SandboxError::Config(format!(
+                    "vcs.git config could not be installed: {}",
+                    String::from_utf8_lossy(&installed.stderr).trim()
+                )));
+            }
+            Ok(())
+        },
+    )?;
     Ok(())
 }
 

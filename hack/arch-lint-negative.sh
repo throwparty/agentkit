@@ -112,17 +112,17 @@ plant "crates/agentkit-litterbox/src/backends/registry.rs" \
   "registry-to-provision" \
   "litterbox-registry"
 
-plant "crates/agentkit-litterbox/src/orchestrator/service.rs" \
+plant "crates/agentkit-litterbox/src/orchestrator/service/mod.rs" \
   "use crate::backends::docker::BACKEND as _;" \
   "orchestrator-to-backend" \
   "litterbox-orchestrator"
 
-plant "crates/agentkit-litterbox/src/orchestrator/service.rs" \
+plant "crates/agentkit-litterbox/src/orchestrator/service/mod.rs" \
   "use crate::vcs::git::GitVcs as _;" \
   "orchestrator-to-git" \
   "litterbox-orchestrator"
 
-plant "crates/agentkit-litterbox/src/orchestrator/service.rs" \
+plant "crates/agentkit-litterbox/src/orchestrator/service/mod.rs" \
   "use crate::vcs::git_common::IgnoreFiles as _;" \
   "orchestrator-to-git-common" \
   "litterbox-orchestrator"
@@ -226,3 +226,73 @@ plant "crates/agentkit-litterbox/src/bin/litterbox-seatbelt-helper/main.rs" \
   "use crate::sandbox::contract::Backend as _;" \
   "helper-to-contract" \
   "litterbox-backend-seatbelt-helper"
+
+# The service facade is the only surface of the service module, and its
+# concerns are layered: operations may use shared helpers and the facade, the
+# shared helpers may use the facade, and no concern may name another.
+
+plant "crates/agentkit-litterbox/src/cli.rs" \
+  "use crate::orchestrator::service::create as _;" \
+  "cli-to-service-concern" \
+  "litterbox-cli"
+
+plant "crates/agentkit-litterbox/src/mcp.rs" \
+  "use crate::orchestrator::service::refs as _;" \
+  "mcp-to-service-concern" \
+  "litterbox-mcp"
+
+plant "crates/agentkit-litterbox/src/compose.rs" \
+  "use crate::orchestrator::service::delete as _;" \
+  "compose-to-service-concern" \
+  "litterbox-compose"
+
+plant "crates/agentkit-litterbox/src/orchestrator/service/tool.rs" \
+  "use crate::orchestrator::service::delete as _;" \
+  "service-operation-to-operation" \
+  "Independent scopes"
+
+plant "crates/agentkit-litterbox/src/orchestrator/service/refs.rs" \
+  "use crate::orchestrator::service::create as _;" \
+  "service-shared-to-operation" \
+  "service-layers"
+
+# The jj facade is the only jj surface, and its concerns share ops without
+# importing one another.
+
+plant "crates/agentkit-litterbox/src/compose.rs" \
+  "use crate::vcs::jj::refs as _;" \
+  "compose-to-jj-concern" \
+  "litterbox-compose"
+
+plant "crates/agentkit-litterbox/src/vcs/jj/tree.rs" \
+  "use crate::vcs::jj::refs as _;" \
+  "jj-concern-to-concern" \
+  "Independent scopes"
+
+plant "crates/agentkit-litterbox/src/vcs/jj/ops.rs" \
+  "use crate::vcs::jj::refs as _;" \
+  "jj-ops-to-concern" \
+  "litterbox-jj-ops"
+
+# The MCP facade is the only surface, leaf concerns stay leaves, and each
+# layer names only the modules it needs.
+
+plant "crates/agentkit-litterbox/src/cli.rs" \
+  "use crate::mcp::tools as _;" \
+  "cli-to-mcp-concern" \
+  "litterbox-cli"
+
+plant "crates/agentkit-litterbox/src/mcp/server.rs" \
+  "use crate::mcp::args as _;" \
+  "mcp-server-to-args" \
+  "litterbox-mcp-server"
+
+plant "crates/agentkit-litterbox/src/mcp/sandbox_tools.rs" \
+  "use crate::mcp::payload as _;" \
+  "mcp-sandbox-tools-to-payload" \
+  "litterbox-mcp-sandbox-tools"
+
+plant "crates/agentkit-litterbox/src/mcp/args.rs" \
+  "use crate::mcp::payload as _;" \
+  "mcp-args-to-payload" \
+  "Independent scopes"

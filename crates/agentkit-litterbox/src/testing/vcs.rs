@@ -3,15 +3,46 @@
 //! Orchestration tests assert what the orchestrator asked the VCS to do, not
 //! what Git did. Git behaviour is tested in `crate::vcs::git`.
 
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::sandbox::contract::{BindingSupport, SnapshotSelector};
+use crate::testing::{CallLog, FaultPoint};
 use crate::vcs::{
     Begun, Capabilities, Conflict, ConflictModel, ConflictSides, Error, ExportSupport, Finished,
     HistoryStep, Merge, Prepared, Report, Restored, Revision, Staged, TreeId, Vcs, Workspace,
     git_common,
 };
+
+/// A VCS operation that accepts a per-instance injected fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    /// Materialise a revision into a staging directory.
+    Materialise,
+    /// Snapshot a staged workspace.
+    Snapshot,
+    /// Create the conflict merge.
+    ResolveBegin,
+    /// Restore the pre-resolution revision.
+    ResolveAbandon,
+    /// Read the mutable working-copy revision.
+    WorkingCopyTip,
+    /// Advance the shared branch.
+    Advance,
+    /// Move the saved sandbox tip.
+    SetSandboxTip,
+    /// Read the synced revision.
+    Synced,
+    /// Move the synced revision.
+    SetSynced,
+    /// Restore the shared and sandbox refs.
+    Restore,
+    /// Read the sides of one conflicted path.
+    ConflictSides,
+    /// Read one side's content.
+    Blob,
+}
 
 /// How `prepare` should fail, if at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,8 +60,13 @@ pub enum Failure {
 struct State {
     prepared: Vec<String>,
     materialised: Vec<(String, String)>,
+    materialised_trees: Vec<(String, String)>,
     snapshots: Vec<(String, String)>,
+    snapshot_paths: Vec<String>,
+    snapshot_revisions: Vec<String>,
     deleted_paths: std::collections::BTreeMap<(String, String), Vec<PathBuf>>,
+    changed_paths: std::collections::BTreeMap<(String, String), Vec<PathBuf>>,
+    deleted_calls: Vec<(String, String)>,
     deleted: Vec<String>,
     exposed: Vec<String>,
     prunes: usize,
@@ -42,6 +78,7 @@ struct State {
     synced: String,
     observed_tree: String,
     trees: std::collections::BTreeMap<String, String>,
+    empty_blobs: std::collections::BTreeSet<(String, String)>,
     ancestor: bool,
     observed: usize,
     ensured: usize,
@@ -50,9 +87,13 @@ struct State {
     synced_set: Vec<String>,
     sandbox_set: Vec<String>,
     failure: Failure,
+    snapshot_fails: bool,
+    snapshot_races: Vec<String>,
     sides: Option<ConflictSides>,
+    faults: Vec<(Operation, FaultPoint)>,
 
     resolution: String,
+    working_copy: Option<String>,
     masked: Vec<String>,
     bound: Vec<String>,
     bindings: Option<BindingSupport>,
@@ -62,6 +103,7 @@ struct State {
     staging: Option<PathBuf>,
     history: Vec<HistoryStep>,
     restored: Vec<(String, String)>,
+    restored_workspaces: Vec<(String, String)>,
 }
 
 impl Default for TestVcs {
@@ -73,6 +115,8 @@ impl Default for TestVcs {
 /// A VCS that records the calls the orchestrator makes.
 pub struct TestVcs {
     state: Mutex<State>,
+    calls: CallLog,
+    bound_temp: Arc<tempfile::TempDir>,
 }
 
 impl TestVcs {
@@ -89,7 +133,20 @@ impl TestVcs {
                 ancestor: true,
                 ..State::default()
             }),
+            calls: CallLog::default(),
+            bound_temp: Arc::new(tempfile::TempDir::new().expect("test bound root")),
         }
+    }
+
+    /// Share a call sequence with another test double.
+    pub fn with_call_log(mut self, calls: CallLog) -> Self {
+        self.calls = calls;
+        self
+    }
+
+    /// The call sequence shared with another test double.
+    pub fn calls(&self) -> CallLog {
+        self.calls.clone()
     }
 
     /// Configure the names `sandboxes` returns.
@@ -107,6 +164,21 @@ impl TestVcs {
     /// Make `prepare` fail as if the branch is gone.
     pub fn failing_prepare_not_found(mut self) -> Self {
         self.state_mut().failure = Failure::NotFound;
+        self
+    }
+
+    /// Make every `snapshot` fail, so the operation's own result is the only
+    /// successful half.
+    pub fn failing_snapshot(mut self) -> Self {
+        self.state_mut().snapshot_fails = true;
+        self
+    }
+
+    /// Move the shared ref to a fresh external revision after each snapshot.
+    pub fn racing_snapshots(mut self, prefix: &str, count: usize) -> Self {
+        self.state_mut().snapshot_races = (1..=count)
+            .map(|index| format!("{prefix}-{index}"))
+            .collect();
         self
     }
 
@@ -220,11 +292,24 @@ impl TestVcs {
         self.state().restored.clone()
     }
 
+    /// The `(branch, revision)` pairs passed to `restore_workspace`.
+    pub fn restored_workspaces(&self) -> Vec<(String, String)> {
+        self.state().restored_workspaces.clone()
+    }
+
     /// Configure the tree a revision reports.
     pub fn with_tree(mut self, revision: &str, tree: &str) -> Self {
         self.state_mut()
             .trees
             .insert(revision.to_string(), tree.to_string());
+        self
+    }
+
+    /// Report an empty file at `path` in `tree` without treating it as absent.
+    pub fn with_empty_blob(mut self, tree: &str, path: &str) -> Self {
+        self.state_mut()
+            .empty_blobs
+            .insert((tree.to_string(), path.to_string()));
         self
     }
 
@@ -247,6 +332,16 @@ impl TestVcs {
     pub fn with_deleted(mut self, from: &str, to: &str, path: &str) -> Self {
         self.state_mut()
             .deleted_paths
+            .entry((from.to_string(), to.to_string()))
+            .or_default()
+            .push(PathBuf::from(path));
+        self
+    }
+
+    /// Report that `from` and `to` hold different content at `path`.
+    pub fn with_changed(mut self, from: &str, to: &str, path: &str) -> Self {
+        self.state_mut()
+            .changed_paths
             .entry((from.to_string(), to.to_string()))
             .or_default()
             .push(PathBuf::from(path));
@@ -289,6 +384,21 @@ impl TestVcs {
     /// The `(branch, revision)` pairs passed to `materialise`.
     pub fn materialised(&self) -> Vec<(String, String)> {
         self.state().materialised.clone()
+    }
+
+    /// The `(tree, destination)` pairs passed to `materialise_tree`.
+    pub fn materialised_trees(&self) -> Vec<(String, String)> {
+        self.state().materialised_trees.clone()
+    }
+
+    /// The staging paths passed to `snapshot`.
+    pub fn snapshot_paths(&self) -> Vec<String> {
+        self.state().snapshot_paths.clone()
+    }
+
+    /// The revisions returned by `snapshot`, in call order.
+    pub fn snapshot_revisions(&self) -> Vec<String> {
+        self.state().snapshot_revisions.clone()
     }
 
     /// The `(branch, message)` pairs passed to `snapshot`.
@@ -341,6 +451,46 @@ impl TestVcs {
         self.state().sandbox_set.clone()
     }
 
+    /// The `(from, to)` tree pairs passed to `deleted_paths`.
+    pub fn deleted_calls(&self) -> Vec<(String, String)> {
+        self.state().deleted_calls.clone()
+    }
+
+    /// Move the shared branch after the double has been built.
+    pub fn move_tip(&self, revision: &str) {
+        self.state().tip = revision.to_string();
+    }
+
+    /// Move only the mutable working-copy revision, leaving the saved tip alone.
+    pub fn move_working_copy(&self, revision: &str) {
+        self.state().working_copy = Some(revision.to_string());
+    }
+
+    /// Fail the next matching operation on this TestVcs instance.
+    pub fn fail_once(&self, operation: Operation, point: FaultPoint) {
+        self.state().faults.push((operation, point));
+    }
+
+    fn take_fault(
+        &self,
+        state: &mut State,
+        operation: Operation,
+        point: FaultPoint,
+    ) -> Result<(), Error> {
+        if let Some(index) = state
+            .faults
+            .iter()
+            .position(|candidate| *candidate == (operation, point))
+        {
+            state.faults.remove(index);
+            return Err(Error::Backend {
+                operation: format!("{operation:?}"),
+                message: format!("injected {point:?} fault for {operation:?}"),
+            });
+        }
+        Ok(())
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().expect("TestVcs mutex")
     }
@@ -368,6 +518,50 @@ impl SnapshotSelector for SelectAll {
     ) -> Result<bool, crate::sandbox::contract::Error> {
         Ok(true)
     }
+}
+
+fn snapshot_revision(
+    workspace: &Workspace,
+    staging: &Path,
+    message: &str,
+    parent: &str,
+) -> Result<String, Error> {
+    fn hash_tree(
+        root: &Path,
+        current: &Path,
+        hasher: &mut std::collections::hash_map::DefaultHasher,
+    ) -> std::io::Result<()> {
+        let read = match std::fs::read_dir(current) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut entries: Vec<std::fs::DirEntry> = read.collect::<Result<_, _>>()?;
+        entries.sort_by_key(std::fs::DirEntry::path);
+        for entry in entries {
+            let path = entry.path();
+            path.strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .hash(hasher);
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if metadata.is_dir() && !metadata.file_type().is_symlink() {
+                hash_tree(root, &path, hasher)?;
+            } else if metadata.file_type().is_symlink() {
+                std::fs::read_link(&path)?.to_string_lossy().hash(hasher);
+            } else {
+                std::fs::read(&path)?.hash(hasher);
+            }
+        }
+        Ok(())
+    }
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    workspace.branch().as_str().hash(&mut hasher);
+    parent.hash(&mut hasher);
+    message.hash(&mut hasher);
+    hash_tree(staging, staging, &mut hasher)?;
+    Ok(format!("snapshot-{:016x}", hasher.finish()))
 }
 
 impl Vcs for TestVcs {
@@ -417,8 +611,25 @@ impl Vcs for TestVcs {
                 std::fs::create_dir_all(&root)?;
                 Ok(root)
             }
-            None => Err(unsupported("bound_root")),
+            None => {
+                // Resolution tests use a bound workspace. Keep each test
+                // double's root unique and remove it when the double drops.
+                let root = self
+                    .bound_temp
+                    .path()
+                    .join(workspace.branch().as_str().replace('/', "-"));
+                std::fs::create_dir_all(&root)?;
+                Ok(root)
+            }
         }
+    }
+
+    fn restore_workspace(&self, workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
+        self.state().restored_workspaces.push((
+            workspace.branch().as_str().to_string(),
+            revision.as_str().to_string(),
+        ));
+        Ok(())
     }
 
     fn identity(&self, _workspace: &Workspace) -> Result<TreeId, Error> {
@@ -431,14 +642,36 @@ impl Vcs for TestVcs {
         revision: &Revision,
         _into: &Path,
     ) -> Result<(), Error> {
-        self.state().materialised.push((
+        self.calls
+            .record(format!("materialise:{}", revision.as_str()));
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::Before)?;
+        state.materialised.push((
             workspace.branch().as_str().to_string(),
             revision.as_str().to_string(),
         ));
-        Ok(())
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::After)
     }
 
-    fn snapshot_filter(&self, _rules_root: &Path) -> Result<Arc<dyn SnapshotSelector>, Error> {
+    fn materialise_tree(
+        &self,
+        _workspace: &Workspace,
+        tree: &TreeId,
+        into: &Path,
+    ) -> Result<(), Error> {
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::Before)?;
+        state
+            .materialised_trees
+            .push((tree.as_str().to_string(), into.display().to_string()));
+        self.take_fault(&mut state, Operation::Materialise, FaultPoint::After)
+    }
+
+    fn snapshot_filter(
+        &self,
+        _workspace: &Workspace,
+        _rules_root: &Path,
+    ) -> Result<Arc<dyn SnapshotSelector>, Error> {
         Ok(Arc::new(SelectAll))
     }
 
@@ -449,13 +682,31 @@ impl Vcs for TestVcs {
     fn snapshot(
         &self,
         workspace: &Workspace,
-        _staging: &Path,
+        staging: &Path,
         message: &str,
     ) -> Result<Revision, Error> {
-        self.state()
+        self.calls.record(format!("snapshot:{message}"));
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Snapshot, FaultPoint::Before)?;
+        state
             .snapshots
             .push((workspace.branch().as_str().to_string(), message.to_string()));
-        Ok(Revision::new("snapshot"))
+        state.snapshot_paths.push(staging.display().to_string());
+        if state.snapshot_fails {
+            return Err(Error::Backend {
+                operation: "snapshot".to_string(),
+                message: "the test backend refused the snapshot".to_string(),
+            });
+        }
+        let revision = snapshot_revision(workspace, staging, message, &state.sandbox_tip)?;
+        state.snapshot_revisions.push(revision.clone());
+        state.sandbox_tip = revision.clone();
+        state.working_copy = Some(revision.clone());
+        if let Some(external) = state.snapshot_races.pop() {
+            state.tip = external;
+        }
+        self.take_fault(&mut state, Operation::Snapshot, FaultPoint::After)?;
+        Ok(Revision::new(revision))
     }
 
     fn sandboxes(&self) -> Result<Vec<String>, Error> {
@@ -463,6 +714,7 @@ impl Vcs for TestVcs {
     }
 
     fn delete_branch(&self, sandbox: &str) -> Result<(), Error> {
+        self.calls.record(format!("delete-branch:{sandbox}"));
         self.state().deleted.push(sandbox.to_string());
         Ok(())
     }
@@ -497,12 +749,17 @@ impl Vcs for TestVcs {
     }
 
     fn synced(&self, _workspace: &Workspace) -> Result<Revision, Error> {
-        Ok(Revision::new(self.state().synced.clone()))
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Synced, FaultPoint::Before)?;
+        Ok(Revision::new(state.synced.clone()))
     }
 
     fn set_synced(&self, _workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
-        self.state().synced_set.push(revision.as_str().to_string());
-        Ok(())
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::SetSynced, FaultPoint::Before)?;
+        state.synced_set.push(revision.as_str().to_string());
+        state.synced = revision.as_str().to_string();
+        self.take_fault(&mut state, Operation::SetSynced, FaultPoint::After)
     }
 
     fn merge(
@@ -515,14 +772,25 @@ impl Vcs for TestVcs {
     }
 
     fn resolve_begin(&self, _workspace: &Workspace) -> Result<Begun, Error> {
-        let revision = self.state().resolution.clone();
-        self.state().sandbox_tip = revision.clone();
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::ResolveBegin, FaultPoint::Before)?;
+        let revision = state.resolution.clone();
+        self.calls.record(format!("resolve-begin:{revision}"));
+        state.sandbox_tip = revision.clone();
+        state.working_copy = Some(revision.clone());
+        self.take_fault(&mut state, Operation::ResolveBegin, FaultPoint::After)?;
         Ok(Begun {
             revision: Revision::new(revision),
         })
     }
 
     fn resolve_abandon(&self, _workspace: &Workspace, ours: &Revision) -> Result<Revision, Error> {
+        self.calls.record(format!("resolve-abandon:{ours}"));
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::ResolveAbandon, FaultPoint::Before)?;
+        state.sandbox_tip = ours.as_str().to_string();
+        state.working_copy = Some(ours.as_str().to_string());
+        self.take_fault(&mut state, Operation::ResolveAbandon, FaultPoint::After)?;
         Ok(Revision::new(ours.as_str().to_string()))
     }
 
@@ -534,14 +802,37 @@ impl Vcs for TestVcs {
         Ok(state.conflicts.clone())
     }
 
-    fn conflict_sides(&self, _revision: &Revision, _path: &Path) -> Result<ConflictSides, Error> {
-        Ok(self.sides())
+    fn conflict_sides(
+        &self,
+        revision: &Revision,
+        _path: &Path,
+        _base: Option<&Revision>,
+    ) -> Result<ConflictSides, Error> {
+        self.calls.record(format!("conflict-sides:{revision}"));
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::ConflictSides, FaultPoint::Before)?;
+        let sides = state.sides.clone().unwrap_or(ConflictSides {
+            base: Some(TreeId::new("base-tree")),
+            ours: TreeId::new("ours-tree"),
+            theirs: TreeId::new("theirs-tree"),
+        });
+        self.take_fault(&mut state, Operation::ConflictSides, FaultPoint::After)?;
+        Ok(sides)
     }
 
     fn blob(&self, tree: &TreeId, path: &Path) -> Result<Option<Vec<u8>>, Error> {
-        Ok(Some(
-            format!("{} from {}", path.display(), tree.as_str()).into_bytes(),
-        ))
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Blob, FaultPoint::Before)?;
+        let bytes = if state
+            .empty_blobs
+            .contains(&(tree.as_str().to_string(), path.display().to_string()))
+        {
+            Vec::new()
+        } else {
+            format!("{} from {}", path.display(), tree.as_str()).into_bytes()
+        };
+        self.take_fault(&mut state, Operation::Blob, FaultPoint::After)?;
+        Ok(Some(bytes))
     }
 
     fn resolve(&self, _revision: &Revision, _paths: &[PathBuf]) -> Result<Revision, Error> {
@@ -558,6 +849,7 @@ impl Vcs for TestVcs {
 
     fn restore(&self, _workspace: &Workspace, revision: &Revision) -> Result<Restored, Error> {
         let mut state = self.state();
+        self.take_fault(&mut state, Operation::Restore, FaultPoint::Before)?;
         let previous = state.tip.clone();
         state
             .restored
@@ -565,10 +857,27 @@ impl Vcs for TestVcs {
         state.tip = revision.as_str().to_string();
         state.sandbox_tip = revision.as_str().to_string();
         state.synced = revision.as_str().to_string();
+        state.working_copy = Some(revision.as_str().to_string());
+        self.take_fault(&mut state, Operation::Restore, FaultPoint::After)?;
         Ok(Restored {
             revision: revision.clone(),
             created: true,
         })
+    }
+
+    fn restore_preflight(&self, _workspace: &Workspace, _revision: &Revision) -> Result<(), Error> {
+        let state = self.state();
+        if state
+            .conflicts_by_revision
+            .get(&state.tip)
+            .is_some_and(|conflicts| !conflicts.is_empty())
+        {
+            return Err(Error::Backend {
+                operation: "restore".to_string(),
+                message: "the shared commit is conflicted; resolve it first".to_string(),
+            });
+        }
+        Ok(())
     }
 
     fn export(&self) -> Result<(), Error> {
@@ -595,28 +904,65 @@ impl Vcs for TestVcs {
         Ok(Revision::new(state.sandbox_tip.clone()))
     }
 
+    fn working_copy_tip(&self, workspace: &Workspace) -> Result<Revision, Error> {
+        self.calls.record("working-copy-tip");
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::WorkingCopyTip, FaultPoint::Before)?;
+        let revision = state
+            .working_copy
+            .clone()
+            .unwrap_or_else(|| state.sandbox_tip.clone());
+        self.take_fault(&mut state, Operation::WorkingCopyTip, FaultPoint::After)?;
+        if state.sandbox_absent {
+            return Err(Error::NotFound {
+                name: workspace.branch().to_string(),
+            });
+        }
+        Ok(Revision::new(revision))
+    }
+
     fn set_sandbox_tip(&self, _workspace: &Workspace, revision: &Revision) -> Result<(), Error> {
-        self.state().sandbox_set.push(revision.as_str().to_string());
-        Ok(())
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::SetSandboxTip, FaultPoint::Before)?;
+        state.sandbox_set.push(revision.as_str().to_string());
+        state.sandbox_tip = revision.as_str().to_string();
+        state.working_copy = Some(revision.as_str().to_string());
+        self.take_fault(&mut state, Operation::SetSandboxTip, FaultPoint::After)
     }
 
     fn advance(
         &self,
         _workspace: &Workspace,
         revision: &Revision,
-        _expected: &Revision,
+        expected: &Revision,
     ) -> Result<(), Error> {
-        self.state().advanced.push(revision.as_str().to_string());
-        Ok(())
+        let mut state = self.state();
+        self.take_fault(&mut state, Operation::Advance, FaultPoint::Before)?;
+        if expected.as_str() != state.tip {
+            return Err(Error::Raced);
+        }
+        state.advanced.push(revision.as_str().to_string());
+        state.tip = revision.as_str().to_string();
+        self.take_fault(&mut state, Operation::Advance, FaultPoint::After)
     }
 
     fn deleted_paths(&self, from: &TreeId, to: &TreeId) -> Result<Vec<PathBuf>, Error> {
+        let mut state = self.state();
+        let key = (from.as_str().to_string(), to.as_str().to_string());
+        state.deleted_calls.push(key.clone());
+        Ok(state.deleted_paths.get(&key).cloned().unwrap_or_default())
+    }
+
+    fn changed_paths(&self, from: &TreeId, to: &TreeId) -> Result<Vec<PathBuf>, Error> {
         let state = self.state();
-        Ok(state
-            .deleted_paths
-            .get(&(from.as_str().to_string(), to.as_str().to_string()))
-            .cloned()
-            .unwrap_or_default())
+        let key = (from.as_str().to_string(), to.as_str().to_string());
+        let mut paths = state.deleted_paths.get(&key).cloned().unwrap_or_default();
+        if let Some(changed) = state.changed_paths.get(&key) {
+            paths.extend(changed.iter().cloned());
+        }
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
     }
 
     fn observe(&self, _workspace: &Workspace, _staging: &Path) -> Result<TreeId, Error> {
@@ -641,11 +987,18 @@ impl Vcs for TestVcs {
 
     fn report(&self, _workspace: &Workspace) -> Result<Report, Error> {
         let state = self.state();
+        let conflicts = state
+            .conflicts_by_revision
+            .get(&state.tip)
+            .unwrap_or(&state.conflicts)
+            .iter()
+            .map(|conflict| conflict.path.clone())
+            .collect();
         Ok(Report {
             base: Revision::new(state.synced.clone()),
             branch: Revision::new(state.tip.clone()),
             sandbox: (!state.sandbox_absent).then(|| Revision::new(state.sandbox_tip.clone())),
-            conflicts: Vec::new(),
+            conflicts,
             worktree: None,
             reflog: None,
             next: None,
@@ -671,7 +1024,8 @@ impl Vcs for TestVcs {
         Ok(())
     }
 
-    fn staging(&self, _workspace: &Workspace) -> Option<PathBuf> {
+    fn staging(&self, workspace: &Workspace) -> Option<PathBuf> {
+        self.calls.record(format!("staging:{}", workspace.branch()));
         self.state().staging.clone()
     }
 }
@@ -733,6 +1087,40 @@ mod tests {
             vcs.snapshots(),
             vec![("litterbox/example".to_string(), "message".to_string())]
         );
+    }
+
+    #[test]
+    fn snapshot_revisions_derive_from_content_and_parent() {
+        let vcs = TestVcs::new();
+        let workspace = Workspace::from_branch("litterbox/example");
+        let staging = tempfile::TempDir::new().expect("staging");
+        std::fs::write(staging.path().join("file.txt"), "one").expect("one");
+        let first = vcs
+            .snapshot(&workspace, staging.path(), "message")
+            .expect("first");
+        std::fs::write(staging.path().join("file.txt"), "two").expect("two");
+        let second = vcs
+            .snapshot(&workspace, staging.path(), "message")
+            .expect("second");
+
+        assert_ne!(first, second);
+        assert!(first.as_str().starts_with("snapshot-"));
+        assert!(second.as_str().starts_with("snapshot-"));
+    }
+
+    #[test]
+    fn default_bound_roots_are_unique_and_removed_on_drop() {
+        let workspace = Workspace::from_branch("litterbox/demo");
+        let first = TestVcs::new();
+        let first_root = first.bound_root(&workspace).expect("first root");
+        let second = TestVcs::new();
+        let second_root = second.bound_root(&workspace).expect("second root");
+        assert_ne!(first_root, second_root);
+
+        drop(first);
+        assert!(!first_root.exists());
+        drop(second);
+        assert!(!second_root.exists());
     }
 
     #[test]

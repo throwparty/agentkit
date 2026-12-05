@@ -24,7 +24,7 @@ The commits the shared branch pointed at are held by the Git reflog or the jj op
 - The sandbox and the agent never rewrite the shared branch; the operator is the only caller.
 - Pruning is configured per VCS, with no common count, age or retention grammar.
 - A restore refuses when it would lose sandbox work or clear an open resolution without an explicit flag.
-- No new ref, history store or record field is introduced; the VCS log remains the only store.
+- No new ref or history store is introduced; the VCS log remains the only history store. A transient restore journal in the sandbox record holds only crash-recovery state and is cleared on success.
 
 ## Non-goals
 
@@ -64,7 +64,7 @@ jj reads the clone's operation log. A step is a commit the bookmark `litterbox/<
 
 ### FR-005: Restore is a forward commit
 
-`litterbox restore <name> <step>` resolves the step against the current history under the sandbox lock. The step is the step number `history` prints or a commit ID it names. A commit ID must name a step the log still has; an unknown or ambiguous ID is refused. A target commit whose tree contains conflict marker text is refused. Restore creates at most one new commit on the shared branch. Its tree is the target commit's tree, its parent is the current shared branch commit, and its message names the sandbox and the target commit ID. It moves the shared branch by compare-and-swap. On Git it then moves the sandbox branch ref and `synced` to the new commit. On jj `synced` moves to the new commit and the sandbox working-copy commit becomes a child of it with the same tree, because a jj working-copy commit cannot be the shared commit. It never moves the shared branch to an existing commit and never rewrites or drops a commit the user owns. When the tip tree already equals the target tree, Git creates no commit and aligns the sandbox branch and `synced` to the tip; jj creates no commit when the sandbox working-copy commit already has the target tree and descends from the tip, and otherwise creates an empty child. When the target is the current tip and all three refs agree, it reports no change. The old tip remains in the log and no ref is minted for it. The result names the target, the new commit or that none was needed, and the state after the restore.
+`litterbox restore <name> <step>` resolves the step against the current history under the sandbox lock. The step is the step number `history` prints or a commit ID it names. A commit ID must name a step the log still has; an unknown or ambiguous ID is refused. A target commit whose tree contains conflict marker text is refused. Restore creates at most one new commit on the shared branch. Its tree is the target commit's tree, its parent is the current shared branch commit, and its message names the sandbox and the target commit ID. It moves the shared branch by compare-and-swap. On Git it then moves the sandbox branch ref and `synced` to the new commit. On jj `synced` moves to the new commit and the sandbox working-copy commit becomes a child of it with the same tree, because a jj working-copy commit cannot be the shared commit. It never moves the shared branch to an existing commit and never rewrites or drops a commit the user owns. When the tip tree already equals the target tree, Git and jj create no commit and align the sandbox and `synced` to the tip. This also lets a retry converge after only the shared ref landed. When the target is the current tip and all three refs agree, it reports no change. The old tip remains in the log and no ref is minted for it. The result names the target, the new commit or that none was needed, and the state after the restore.
 
 **Slug:** `restore-forward`
 
@@ -88,7 +88,7 @@ Git moves the shared branch with a compare-and-swap against the commit the comma
 
 ### FR-009: No new store
 
-Neither command mints a ref, a note, a record field or a second store. The log is the shared branch reflog for Git and the clone's operation log for jj. No `refs/litterbox/history/*`, no `previous` ref and no per-step ref is created. `history` never writes the record; `restore` writes it only to clear a merge or resolution it was explicitly allowed to discard. A dropped commit stays reachable only for the log's own retention, and neither command extends it.
+Neither command mints a ref, a note or a second history store. The log is the shared branch reflog for Git and the clone's operation log for jj. No `refs/litterbox/history/*`, no `previous` ref and no per-step ref is created. `history` never writes the record. `restore` records a transient journal before workspace and ref mutations so a retry can resume the original target and flags. The journal contains no completed history and is cleared atomically with any merge or resolution the restore was allowed to discard. Ordinary reconciliation and repair refuse while the journal is pending. A dropped commit stays reachable only for the log's own retention, and neither command extends it.
 
 **Slug:** `no-new-store`
 

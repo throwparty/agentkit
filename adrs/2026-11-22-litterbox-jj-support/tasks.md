@@ -17,7 +17,7 @@ Add `[vcs] tool` to the configuration and read it in `compose::open`. With no se
 
 ### T-002: [x] Type the `[vcs.jj]` section
 
-Add `vcs::jj::config` with `JjVcsConfig { binding }`, `deny_unknown_fields`, and no `snapshot-mode`; a mode for jj is refused. Parse it only when jj is selected. `[vcs.git]` keeps its existing shape.
+Add `vcs::jj::config` with `JjVcsConfig { binding }`, `deny_unknown_fields`, and no `snapshot-mode`; a mode for jj is refused. Parse it only when jj is selected. `[vcs.git]` keeps its existing shape. `adrs/2026-11-24-keep-and-restore-sandbox-history` FR-001 later adds the optional `config` string to both sections.
 
 
 | Field | Value |
@@ -41,14 +41,14 @@ Add `StoredSandbox.vcs: Option<String>` with `serde(default)` and an accessor th
 | Depends On |  |
 | References | recorded-tool,legacy-record |
 
-### T-004: [x] Refuse a record this process cannot serve
+### T-004: [x] Select the backend from the record
 
-In `orchestrator/service.rs`, refuse every source operation when a record's `vcs` differs from the selected tool, before any VCS call; `list` reports it with the reason. Make the binding misconfiguration message name the selected tool's section instead of hardcoding `[vcs.git]`.
+In `compose`, read the record's `vcs` for a command that names a sandbox and open that tool; keep `[vcs] tool` for commands that name none. In `orchestrator/service.rs`, refuse a record whose tool names no backend rather than serving it with the other one, and make `list` report every record. Make the binding misconfiguration message name the selected tool's section instead of hardcoding `[vcs.git]`.
 
 
 | Field | Value |
 |-------|-------|
-| Success Criteria | A jj record under a Git process refuses with an error naming both tools and the file; `list` reports the mismatch; the binding message names `[vcs.jj]` when jj is selected. |
+| Success Criteria | A Git record under a jj selection (and the reverse) runs `status`, `delete` and `restore` with its own backend; `list` reports records of both tools; a record naming an unknown tool is refused with the tool and its section; the binding message names `[vcs.jj]` when jj is selected. |
 | Complexity | 🟡 Medium |
 | Effort | 2-3h |
 | Depends On | T-001,T-003 |
@@ -108,7 +108,7 @@ Implement the core of `JjVcs`: `capabilities` (Blocking, op_log true, Both, GitE
 
 ### T-009: [x] JjVcs: conflicts, report, stage, finish, discard
 
-Implement `conflicts` (`jj resolve --list -r <rev>`), `report`, `stage` (a workspace at `reconcile/<name>` running `jj new <synced>` + `jj restore --from <tip>` per side then `jj new <theirs'> <ours'>`), `finish` and `discard_stage`. `merge`, `resolve`, `abort`, `history` and `restore` stay `Unsupported`.
+Implement `conflicts` (`jj resolve --list -r <rev>`), `report`, `stage` (a workspace at `reconcile/<name>` running `jj new <synced>` + `jj restore --from <tip>` per side then `jj new <theirs'> <ours'>`), `finish` and `discard_stage`. `merge`, `resolve` and `abort` stay `Unsupported`. `adrs/2026-11-24-keep-and-restore-sandbox-history` later implements `history` and `restore`.
 
 
 | Field | Value |
@@ -121,7 +121,7 @@ Implement `conflicts` (`jj resolve --list -r <rev>`), `report`, `stage` (a works
 
 ### T-010: [x] JjVcs: removal and exposure
 
-Implement `state_path` (the clone's `.git`), `expose` (git remote add in the user's checkout), `delete_branch` (forget the workspace, delete the bookmark), `prune` (stale workspaces and an empty clone) and `sandboxes` (the `litterbox/*` bookmarks, never `default`).
+Implement `state_path` (the clone root), `expose` (git remote add the clone root in the user's checkout), `delete_branch` (forget the workspace, delete the bookmark), `prune` (stale workspaces and an empty clone) and `sandboxes` (the `litterbox/*` bookmarks, never `default`).
 
 
 | Field | Value |
@@ -147,12 +147,12 @@ In `orchestrator/reconcile.rs`, ask `Vcs::conflicts` for the shared branch durin
 
 ### T-012: [x] The workspace block
 
-In `src/mcp.rs`, append a `workspace` block (`state`, `reason`, `synced`, `branch`, `sandbox`, `conflicts`, `next`) to every tool that operates on one sandbox, derived from the post-plan state. A conflicted tip reports `held` with reason `shared branch is conflicted`; a `Pending` divergence reports `held` with its own reason.
+In `src/mcp.rs`, append a `workspace` block (`state`, `reason`, `synced`, `branch`, `sandbox`, `conflicts`, `next`) to every tool that operates on one sandbox, derived from the post-plan state. A conflicted tip reports `diverged` with reason `shared branch is conflicted`; a `Pending` divergence reports `diverged` with its own reason.
 
 
 | Field | Value |
 |-------|-------|
-| Success Criteria | Every single-sandbox tool returns the block; a test asserts the block shape and the two `held` reasons. |
+| Success Criteria | Every single-sandbox tool returns the block; a test asserts the block shape and the two `diverged` reasons. |
 | Complexity | 🟡 Medium |
 | Effort | 2-3h |
 | Depends On | T-011 |

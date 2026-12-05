@@ -77,7 +77,10 @@ impl Error {
     pub fn class(&self) -> FailureClass {
         match self {
             Self::NotFound { .. } => FailureClass::NotFound,
-            Self::Conflict { .. } | Self::Paused { .. } => FailureClass::Conflict,
+            Self::Conflict { .. }
+            | Self::WorkspaceConflict { .. }
+            | Self::Locked { .. }
+            | Self::Paused { .. } => FailureClass::Conflict,
             Self::Unsupported { .. } => FailureClass::Unsupported,
             Self::Denied { .. } => FailureClass::Denied,
             Self::Unavailable { .. } => FailureClass::Unavailable,
@@ -113,6 +116,11 @@ impl Error {
     /// Whether the addressed sandbox does not exist.
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::NotFound { .. })
+    }
+
+    /// Whether retrying the same request can succeed without changing it.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Locked { .. })
     }
 
     /// The provisioning failure this error carries, if it is one.
@@ -231,6 +239,25 @@ mod tests {
         assert_eq!(error.surface_class(), SurfaceClass::InvalidParams);
         assert_ne!(error.class(), FailureClass::NotFound);
         assert!(!error.is_not_found());
+        assert!(!error.is_retryable());
+    }
+
+    #[test]
+    fn lock_timeout_is_a_retryable_conflict() {
+        let error = Error::Locked {
+            name: "demo".to_string(),
+            path: std::path::PathBuf::from("/records/.locks/demo.lock"),
+            waited: std::time::Duration::from_millis(1250),
+        };
+        assert_eq!(error.class(), FailureClass::Conflict);
+        assert_eq!(error.exit_class(), ExitClass::Conflict);
+        assert_eq!(error.surface_class(), SurfaceClass::InvalidParams);
+        assert!(error.is_retryable());
+        let message = error.to_string();
+        assert!(message.contains("demo"), "{message}");
+        assert!(message.contains("/records/.locks/demo.lock"), "{message}");
+        assert!(message.contains("1.25s"), "{message}");
+        assert!(message.contains("retry"), "{message}");
     }
 
     #[test]

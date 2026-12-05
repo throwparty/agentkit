@@ -10,7 +10,7 @@ Litterbox pairs a sandbox with a VCS branch. `adrs/2026-11-19-decouple-vcs-from-
 
 The map `maps/2026-11-18-litterbox-vcs-history-sync` settles the behaviour. T-001 proves jj hosts one workspace per sandbox; its `jj git export` step belongs to the non-colocated bridge the map assumes and disappears under the co-located clone described below. T-002 proves bubblewrap and Docker hide `.jj` under a bound workspace; T-018 proves Seatbelt denies it by rule. T-019 and T-021 settle what this ADR inherits: the sandbox never merges, it adopts when its workspace matches its own branch, it holds the shared branch when it does not, and a conflicted shared-branch revision is held rather than adopted. T-022 settles the model-facing report.
 
-The store model here is simpler than the map's non-colocated bridge. `vcs/jj/<slug>` is a self-contained, co-located jj clone — jj's repository and its Git backend in one directory — symmetric with the git backend's `vcs/git/<slug>` (`vcs/git/path.rs:3-6`). A project uses one store or the other, never both, and jj's Git backend is internal to the clone. Because the clone is co-located, jj bookmarks and Git branches are the same refs: no `jj git import` or `jj git export` runs, and the user's checkout fetches from and pushes to the clone's `.git` directly. jj is remote-only: `snapshot-mode` is `[vcs.git]`'s alone (`domain/mod.rs:23-27` names it, default `Remote`), and jj has no direct mode.
+The store model here is simpler than the map's non-colocated bridge. `vcs/jj/<slug>` is a self-contained, co-located jj clone — jj's repository and its Git backend in one directory — symmetric with the git backend's `vcs/git/<slug>` (`vcs/git/path.rs:3-6`). A project uses one store or the other, never both, and jj's Git backend is internal to the clone. Because the clone is co-located, jj bookmarks and Git branches share the clone's object store. Litterbox publishes shared-branch updates with a Git ref update followed by `jj git import`; no `jj git export` runs. The user's checkout fetches from and pushes to the clone root directly. jj is remote-only: `snapshot-mode` is `[vcs.git]`'s alone (`domain/mod.rs:23-27` names it, default `Remote`), and jj has no direct mode.
 
 The staging sequence is verified, not assumed. A probe against the installed jj 0.47.1 (`/tmp/opencode/jj-staging-probe`) shows `jj new <synced>` then `jj restore --from <tip>` builds each side as a child of `synced`, and `jj new <theirs'> <ours'>` forms a merge whose conflict set matches `git merge-tree --write-tree --merge-base=<synced>` (both report one path), whose markers name `synced` as the base, and which leaves the sandbox commit and the shared bookmark untouched with only scoped operations in the op log.
 
@@ -43,13 +43,13 @@ Litterbox has one VCS backend. A workspace cannot select jj, no record says whic
 
 ### FR-001: The tool selector
 
-A workspace names its VCS with `[vcs] tool` in the untracked `.agentkit/litterbox/config.local.toml`; the value is `git` or `jj`. It is required and there is no fallback: with no selector, `open` fails before any backend is built, and the error names the file and both values. The committed `.agentkit/litterbox/config.toml` cannot set it: a `[vcs]` key there is ignored with a notice naming it, as `[vcs.<tool>]` sections already are (`config.rs:456-462`).
+A workspace names its VCS with `[vcs] tool` in the untracked `.agentkit/litterbox/config.local.toml`; the value is `git` or `jj`. It selects the backend for commands that name no sandbox and defaults a name with no record; a command that names a recorded sandbox takes its tool from the record (FR-004). With no selector and no record, `open` fails before any backend is built, and the error names the file and both values. The committed `.agentkit/litterbox/config.toml` cannot set it: a `[vcs]` key there is ignored with a notice naming it, as `[vcs.<tool>]` sections already are (`config.rs:456-462`).
 
 **Slug:** `tool-selector`
 
 ### FR-002: Typed sections
 
-`[vcs.git]` keeps `snapshot-mode` and `binding`; `snapshot-mode` is Git's alone. `[vcs.jj]` is typed in `vcs::jj` with `deny_unknown_fields`, carries only `binding`, and has no `snapshot-mode`; a mode for jj is refused. An unknown key, a non-table value or a value the tool does not accept is refused naming the section and the accepted values, as `vcs.git` already is (`vcs/git/config.rs:13-35`). The selected tool's section supplies its binding.
+`[vcs.git]` keeps `snapshot-mode` and `binding`; `snapshot-mode` is Git's alone. `[vcs.jj]` is typed in `vcs::jj` with `deny_unknown_fields`, carries `binding`, and has no `snapshot-mode`; a mode for jj is refused. Both sections accept the optional `config` string defined by `adrs/2026-11-24-keep-and-restore-sandbox-history` FR-001. An unknown key, a non-table value or a value the tool does not accept is refused naming the section and the accepted values, as `vcs.git` already is (`vcs/git/config.rs:13-35`). The selected tool's section supplies its binding.
 
 **Slug:** `vcs-sections`
 
@@ -59,9 +59,9 @@ A workspace names its VCS with `[vcs] tool` in the untracked `.agentkit/litterbo
 
 **Slug:** `recorded-tool`
 
-### FR-004: A record this process cannot serve
+### FR-004: The record selects its backend
 
-The orchestrator holds one backend, built once at open. Every operation that reads or writes a sandbox's source refuses, before any VCS call, when the record's `vcs` is not the selected tool: the error names the record's tool, the selected tool and the file that selects it. `list` reports such a record with the mismatch as its reason and does not pair it with a branch. No operation serves a jj record with the Git backend or the reverse.
+The tool comes from the record whenever a command names a sandbox. The composition point reads `StoredSandbox.vcs` before it builds a backend and opens that tool, so one installation serves jj and Git records without reconfiguration. `[vcs] tool` selects the backend for commands that name no sandbox (`create`, `list`, `doctor`, `backends`, `pause --all`) and for a name with no record. A record whose `vcs` names no backend is refused, naming the record, the tool and the `[vcs.<tool>]` section that would configure it; an operation never serves a record with the other tool. A Git record also carries whether its branch lives in a bare clone, so `snapshot-mode` is read from the record rather than from `[vcs.git]`. `list` reports every current record and pairs branches with the configured tool's records.
 
 **Slug:** `tool-mismatch`
 
@@ -79,7 +79,7 @@ Each sandbox addresses three revisions: the shared branch as the bookmark `litte
 
 ### FR-007: The Git view
 
-The clone's `.git` is the only Git view, and because the clone is co-located, jj bookmarks and Git branches are the same refs: no `jj git import` or `jj git export` runs. Creating or moving the bookmark `litterbox/<name>` is immediately the branch `refs/heads/litterbox/<name>` in the clone's `.git`, and a push to that branch is immediately the bookmark. Only the shared branch is a bookmark; `synced` is a record field and the sandbox branch is the working-copy commit, so no Litterbox bookkeeping appears in `refs/heads/*`. `state_path` names the clone's `.git`, and `expose` adds it to the user's checkout as a remote, as the git backend exposes its bare store.
+The clone's `.git` is the Git view Litterbox and the user's checkout exchange. To publish a shared revision, `advance`, `finish` and history restore first run `git update-ref` for `refs/heads/litterbox/<name>` with the expected old revision, then run `jj git import` so jj observes the new branch tip. Git refs are authoritative after a partial publish: opening the clone and `ensure_refs` repeat the import and verify every shared bookmark, and retrying an already landed ref update succeeds without moving it. No `jj git export` runs. Only the shared branch is a bookmark; `synced` is the Git ref `refs/litterbox/synced/<name>` and the sandbox branch is the working-copy commit, so no Litterbox bookkeeping appears in `refs/heads/*`. `state_path` returns the clone root `vcs/jj/<slug>`, and `expose` adds that root to the user's checkout as a remote, as the git backend exposes its bare store. A remote that already points at the other tool's store, which a tool switch leaves behind, is repointed and its refspecs replaced; any other URL is refused.
 
 **Slug:** `git-view`
 
@@ -109,7 +109,7 @@ When the shared-branch revision carries conflicts the sandbox adopts nothing. On
 
 ### FR-012: The workspace block
 
-Every MCP tool that operates on one sandbox appends a `workspace` block to its result, as `success_with_recovery` appends the recovery block (`mcp.rs:631-641`). The block carries `state` (`clean` or `held`), `reason`, `synced`, `branch`, `sandbox`, `conflicts` and `next`. A held conflicted tip reports `held`, reason `shared branch is conflicted`, the synced revision, the shared-branch tip, the conflicted paths and the next step the user takes. A divergence the record holds (`Merge::Pending`) reports `held` with its own reason. The block writes nothing and is derived from the operation's post-plan state.
+Every MCP tool that operates on one sandbox appends a `workspace` block to its result, as `success_with_recovery` appends the recovery block (`mcp.rs:631-641`). The block carries `state` (`clean`, `diverged` or `resolving`), `reason`, `synced`, `branch`, `sandbox`, `conflicts` and `next`. A held conflicted tip reports `diverged`, reason `shared branch is conflicted`, the synced revision, the shared-branch tip, the conflicted paths and the next step the user takes. A divergence the record holds (`Merge::Pending`) reports `diverged` with its own reason. The block writes nothing and is derived from the operation's post-plan state.
 
 **Slug:** `workspace-block`
 
@@ -185,7 +185,7 @@ The backend uses no network: the clone is local. Source state is read when an op
 
 ### AC-001: A jj sandbox through the workflow
 
-With `[vcs] tool = 'jj'`: create a sandbox; run a tool; snapshot; rewrite the shared bookmark with a tree-identical rewrite and see adoption with no new commit; rewrite its content while the workspace is clean and see the new content; edit the sandbox and rewrite the content and see the hold with the bookmark unchanged and a `held` block; stage; resolve in the staging workspace and commit; finish; see the bookmark moved and the next operation adopt; stage again, discard, and see the bookmark untouched.
+With `[vcs] tool = 'jj'`: create a sandbox; run a tool; snapshot; rewrite the shared bookmark with a tree-identical rewrite and see adoption with no new commit; rewrite its content while the workspace is clean and see the new content; edit the sandbox and rewrite the content and see the hold with the bookmark unchanged and a `diverged` block; stage; resolve in the staging workspace and commit; finish; see the bookmark moved and the next operation adopt; stage again, discard, and see the bookmark untouched.
 
 **Slug:** `jj-workflow`
 
@@ -197,7 +197,7 @@ Across AC-001, after every step `conflicts` on the sandbox branch is empty, the 
 
 ### AC-003: A conflicted tip is held
 
-Point the shared bookmark at a conflicted revision. The next operation adopts nothing, the sandbox stays on `synced`, a tool still runs, and the workspace block reports `held` with reason `shared branch is conflicted` and the conflicted paths.
+Point the shared bookmark at a conflicted revision. The next operation adopts nothing, the sandbox stays on `synced`, a tool still runs, and the workspace block reports `diverged` with reason `shared branch is conflicted` and the conflicted paths.
 
 **Slug:** `conflicted-tip-held`
 
@@ -221,7 +221,7 @@ A `Copied` jj sandbox holds no `.jj` anywhere in its workspace. A `Bound` jj san
 
 ### AC-007: Legacy and refusals
 
-A record written before this change operates as a Git sandbox without being rewritten. A workspace with no `[vcs] tool` fails at `open` for every command, naming the file and both values. A record whose `vcs` differs from the selected tool refuses every source operation and `list` reports it with the mismatch.
+A record written before this change operates as a Git sandbox without being rewritten. A workspace with no `[vcs] tool` still serves commands that name a recorded sandbox and fails at `open` for commands that name none, naming the file and both values. A record whose `vcs` names no backend is refused naming the tool, and `list` reports every record.
 
 **Slug:** `legacy-and-refusals`
 

@@ -23,12 +23,31 @@ pub struct StoredMerge {
     pub theirs: String,
 }
 
+/// The durable step a resolution has reached.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ResolutionPhase {
+    /// The durable parents exist, but the conflict revision is not recorded yet.
+    Preparing,
+    /// The conflict revision still has to be published to the workspace.
+    Publishing,
+    /// The workspace holds the conflict and the agent can resolve it.
+    #[default]
+    Resolving,
+    /// The resolved revision is fixed and the branch updates are resuming.
+    Finishing,
+}
+
 /// A resolution the agent is working on in the sandbox.
 ///
-/// Only the revision both sides agreed on is kept. The revision under
-/// resolution is read from the working copy, because resolving rewrites it.
+/// The revision under resolution is read from the working copy while the agent
+/// edits it, because resolving rewrites it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct StoredResolution {
+    /// The durable step this resolution has reached. Records written before
+    /// phases existed were already published, so an absent phase is resolving.
+    #[serde(default)]
+    pub phase: ResolutionPhase,
     /// The revision both sides last agreed on when resolution began.
     pub synced: String,
     /// The sandbox branch tip when resolution began.
@@ -36,6 +55,52 @@ pub struct StoredResolution {
     /// Resolving rewrites the revision under resolution, never its parents, so
     /// this stays addressable and is what abandon restores.
     pub ours: String,
+    /// The conflict revision written into the sandbox when resolution began.
+    ///
+    /// It is the merge whose sides `read_side` reports, and the tree the
+    /// sandbox held before any resolution edit was published. An old record
+    /// without this fact is refused by resolution operations rather than
+    /// repaired during loading or replaced with a live tip.
+    #[serde(default)]
+    pub conflict: String,
+    /// The shared branch tip the resolution was built against.
+    ///
+    /// `finish` advances the branch only while it still points here, so a push
+    /// after `begin` cannot be replaced by a resolution that never saw it.
+    #[serde(default)]
+    pub theirs: String,
+    /// The clean working-copy revision captured before the first branch write.
+    /// A finishing retry uses this revision even if the working copy has moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
+}
+
+/// The durable step a restore has reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RestorePhase {
+    /// The target still needs to be applied to the workspace.
+    Workspace,
+    /// The workspace is applied and the source refs need to converge.
+    Refs,
+}
+
+/// A restore interrupted between workspace, ref, and record updates.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct StoredRestore {
+    /// The step argument the operator originally supplied.
+    pub requested: String,
+    /// The stable revision selected before any mutation.
+    pub target: String,
+    /// The mutation phase a retry must resume.
+    pub phase: RestorePhase,
+    /// Whether the original operation authorised discarding work.
+    pub discard_work: bool,
+    /// Whether the original operation authorised discarding a resolution.
+    pub discard_resolution: bool,
+    /// The completed workspace outcome token, once refs are in progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 /// A sandbox as persisted: the contract's record plus the branch it was paired
@@ -62,6 +127,9 @@ pub struct StoredSandbox {
     /// The resolution the agent is working on, when one is open.
     #[serde(default)]
     pub resolution: Option<StoredResolution>,
+    /// The restore whose workspace and refs must converge before other work.
+    #[serde(default)]
+    pub restore: Option<StoredRestore>,
 }
 
 impl StoredSandbox {
@@ -275,7 +343,8 @@ mod record_tests {
     use tempfile::TempDir;
 
     use super::{
-        LoadedSandbox, StoredMerge, StoredSandbox, load_sandbox_in, remove_in, store_value_in,
+        LoadedSandbox, ResolutionPhase, StoredMerge, StoredResolution, StoredSandbox,
+        load_sandbox_in, remove_in, store_value_in,
     };
     use crate::sandbox::contract::{SandboxRecord, WorkspaceBinding};
 
@@ -293,6 +362,7 @@ mod record_tests {
             vcs: None,
             merge: None,
             resolution: None,
+            restore: None,
         }
     }
 
@@ -336,6 +406,48 @@ mod record_tests {
             std::fs::read_to_string(&path).expect("read"),
             before,
             "loading does not rewrite the record"
+        );
+    }
+
+    #[test]
+    fn a_legacy_resolution_loads_without_migration() {
+        let dir = TempDir::new().expect("tempdir");
+        let mut stored = stored();
+        stored.resolution = Some(StoredResolution {
+            phase: ResolutionPhase::Resolving,
+            resolved: None,
+            synced: "synced".to_string(),
+            ours: "ours".to_string(),
+            conflict: "conflict".to_string(),
+            theirs: "theirs".to_string(),
+        });
+        let mut value = toml::Value::try_from(&stored).expect("serialise");
+        let resolution = value
+            .get_mut("resolution")
+            .and_then(toml::Value::as_table_mut)
+            .expect("resolution table");
+        for field in ["phase", "resolved", "conflict", "theirs"] {
+            resolution.remove(field);
+        }
+        let path = dir.path().join("demo.toml");
+        std::fs::write(&path, toml::to_string(&value).expect("TOML")).expect("write");
+        let before = std::fs::read_to_string(&path).expect("read");
+
+        let loaded = load_sandbox_in(dir.path(), "demo")
+            .expect("load")
+            .expect("present");
+        let LoadedSandbox::Current(current) = loaded else {
+            panic!("expected a current record");
+        };
+        let open = current.resolution.expect("legacy resolution");
+        assert_eq!(open.phase, ResolutionPhase::Resolving);
+        assert_eq!(open.resolved, None);
+        assert!(open.conflict.is_empty());
+        assert!(open.theirs.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            before,
+            "loading does not invent or persist a migration"
         );
     }
 

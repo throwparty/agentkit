@@ -77,6 +77,7 @@ impl SeatbeltBackend {
     }
 
     fn create_sandbox(&self, request: &CreateRequest) -> Result<SandboxRecord, Error> {
+        request.workspace.validate()?;
         if request.mode == CreateMode::ReuseExisting {
             return Err(Error::Unsupported {
                 operation: format!("repair the sandbox '{}'", request.name),
@@ -290,6 +291,7 @@ impl SeatbeltBackend {
             provenance: environment.provenance,
             posture: self.posture_name().to_string(),
             tag: request.name.clone(),
+            masked_paths: request.workspace.masked_paths.clone(),
         };
 
         if let Err(error) = write_payload(&state, &payload) {
@@ -872,7 +874,7 @@ impl Backend for SeatbeltBackend {
         source: &'a Path,
         destination: &'a str,
     ) -> BoxFuture<'a, Result<(), Error>> {
-        let payload = match Payload::from_record(sandbox) {
+        let payload = match Payload::from_record(sandbox).and_then(Payload::for_transfer) {
             Ok(payload) => payload,
             Err(error) => return Box::pin(async move { Err(error) }),
         };
@@ -880,8 +882,9 @@ impl Backend for SeatbeltBackend {
         let destination = destination.to_string();
         Box::pin(async move {
             let root = payload.workspace_host;
+            let masks = payload.masked_paths;
             shared::transfer(UPLOAD_TIMEOUT, move || {
-                workspace::transfer_in(&source, &root, &destination)
+                workspace::transfer_in(&source, &root, &destination, &masks)
             })
             .await
         })
@@ -894,7 +897,7 @@ impl Backend for SeatbeltBackend {
         destination: &'a Path,
         selector: Option<std::sync::Arc<dyn crate::sandbox::contract::SnapshotSelector>>,
     ) -> BoxFuture<'a, Result<(), Error>> {
-        let payload = match Payload::from_record(sandbox) {
+        let payload = match Payload::from_record(sandbox).and_then(Payload::for_transfer) {
             Ok(payload) => payload,
             Err(error) => return Box::pin(async move { Err(error) }),
         };
@@ -902,8 +905,9 @@ impl Backend for SeatbeltBackend {
         let destination = destination.to_path_buf();
         Box::pin(async move {
             let root = payload.workspace_host;
+            let masks = payload.masked_paths;
             shared::transfer(DOWNLOAD_TIMEOUT, move || {
-                workspace::transfer_out(&root, &source, &destination, selector.as_deref())
+                workspace::transfer_out(&root, &source, &destination, selector.as_deref(), &masks)
             })
             .await
         })
@@ -1362,13 +1366,34 @@ mod tests {
             read_visible.exit_code, read_visible.stdout, read_visible.stderr
         );
 
+        // An ordinary write must succeed and reach the host workspace: the
+        // deny layer covers the masked subtree only.
+        let write_visible = backend
+            .exec(
+                &record,
+                &[
+                    "/bin/sh".to_string(),
+                    "-c".to_string(),
+                    "printf updated > visible.txt".to_string(),
+                ],
+            )
+            .await
+            .expect("exec");
+        assert_eq!(write_visible.exit_code, 0, "{}", write_visible.stderr);
+        assert_eq!(
+            std::fs::read_to_string(source.path().join("visible.txt")).expect("read"),
+            "updated",
+            "the visible write reached the host workspace"
+        );
+        println!(
+            "write visible.txt: exit={} stdout={:?} stderr={:?}",
+            write_visible.exit_code, write_visible.stdout, write_visible.stderr
+        );
+
         // The entry stays in the listing because metadata on the workspace
         // itself is allowed; only the subtree is denied.
         let listing = backend
-            .exec(
-                &record,
-                &["/bin/ls".to_string(), "-a".to_string()],
-            )
+            .exec(&record, &["/bin/ls".to_string(), "-a".to_string()])
             .await
             .expect("exec");
         assert_eq!(listing.exit_code, 0, "{}", listing.stderr);
@@ -1395,7 +1420,10 @@ mod tests {
             "the read returns EPERM: {:?}",
             read_secret.stderr
         );
-        assert!(!read_secret.stdout.contains("top secret"), "the read leaked");
+        assert!(
+            !read_secret.stdout.contains("top secret"),
+            "the read leaked"
+        );
         println!(
             "read .jj/secret.txt: exit={} stdout={:?} stderr={:?}",
             read_secret.exit_code, read_secret.stdout, read_secret.stderr
@@ -1493,7 +1521,10 @@ mod tests {
             "the descendant returns EPERM: {:?}",
             descendant.stderr
         );
-        assert!(!descendant.stdout.contains("top secret"), "the descendant leaked");
+        assert!(
+            !descendant.stdout.contains("top secret"),
+            "the descendant leaked"
+        );
         println!(
             "descendant read .jj/secret.txt: exit={} stdout={:?} stderr={:?}",
             descendant.exit_code, descendant.stdout, descendant.stderr

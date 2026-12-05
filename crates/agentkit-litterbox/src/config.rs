@@ -76,7 +76,7 @@ pub struct Config {
     /// Projects allowed to run their own setup command, by namespace.
     pub allowed_projects: Vec<String>,
     /// The VCS selected for this workspace, if any. A missing value is an
-    /// error at open, not a default.
+    /// error when no record supplies the tool, not a default.
     pub vcs_tool: Option<String>,
     /// Workspace-owned VCS settings, keyed by tool name.
     pub vcs_settings: BTreeMap<String, toml::Value>,
@@ -494,8 +494,9 @@ pub fn merge(local: ProjectFile, project: ProjectFile) -> Result<Config, ConfigE
 
 /// Take the VCS selector out of the workspace's `[vcs]` table.
 ///
-/// The value is a tool name; a missing key is `None` (an error at open), and
-/// anything but `git` or `jj` is refused here rather than surfaced later.
+/// The value is a tool name; a missing key is `None` (an error when no record
+/// supplies one), and anything but `git` or `jj` is refused here rather than
+/// surfaced later.
 fn take_vcs_tool(vcs: &mut BTreeMap<String, toml::Value>) -> Result<Option<String>, ConfigError> {
     let Some(value) = vcs.remove("tool") else {
         return Ok(None);

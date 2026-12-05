@@ -2,10 +2,9 @@
 
 use std::path::PathBuf;
 
-use crate::orchestrator::reconcile::Reconciled;
 use crate::orchestrator::source::SourceState;
 use crate::sandbox::contract::{Inspection, SandboxStatus};
-use crate::vcs::Revision;
+use crate::vcs::{Conflict, Revision};
 
 /// What a repair did, carried alongside the operation's own result.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -38,6 +37,58 @@ pub struct ConflictView {
     pub base: bool,
 }
 
+impl From<&Conflict> for ConflictView {
+    fn from(conflict: &Conflict) -> Self {
+        Self {
+            path: conflict.path.to_string_lossy().into_owned(),
+            hunks: conflict.hunks,
+            sides: conflict.sides,
+            base: conflict.base,
+        }
+    }
+}
+
+/// The source-state vocabulary shared by runtime and stored-record views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SourceStatusKind {
+    Clean,
+    Diverged,
+    Resolving,
+}
+
+impl SourceStatusKind {
+    pub fn from_facts(resolving: bool, diverged: bool) -> Self {
+        if resolving {
+            Self::Resolving
+        } else if diverged {
+            Self::Diverged
+        } else {
+            Self::Clean
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Diverged => "diverged",
+            Self::Resolving => "resolving",
+        }
+    }
+}
+
+impl std::fmt::Display for SourceStatusKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<&str> for SourceStatusKind {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 /// The source state a status call reports.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SourceStatus {
@@ -46,13 +97,15 @@ pub struct SourceStatus {
     /// The shared branch tip.
     pub branch: String,
     /// The sandbox branch tip, when it is addressable.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    ///
+    /// This stays in the payload as `null` when absent: the MCP and CLI status
+    /// shapes must agree for the same recovery case.
     pub sandbox: Option<String>,
     /// The recorded sandbox tip when a resolution began, when one is open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ours: Option<String>,
     /// `clean`, `diverged` or `resolving`.
-    pub state: String,
+    pub state: SourceStatusKind,
     /// Why the source state is not `clean`, when it is not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -70,8 +123,8 @@ pub struct SourceStatus {
 pub struct ResolutionView {
     /// The revision both sides agreed on when resolution began.
     pub synced: String,
-    /// The conflicted paths the working copy still carries.
-    pub conflicts: Vec<String>,
+    /// The conflicted paths and their counts the working copy still carries.
+    pub conflicts: Vec<ConflictView>,
     /// What the agent does next.
     pub next: String,
 }
@@ -80,7 +133,7 @@ pub struct ResolutionView {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct WorkspaceBlock {
     /// `clean`, `diverged` or `resolving`.
-    pub state: String,
+    pub state: SourceStatusKind,
     /// Why the branch is held, when it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -88,16 +141,56 @@ pub struct WorkspaceBlock {
     pub synced: String,
     /// The shared branch tip.
     pub branch: String,
-    /// The sandbox branch tip.
-    pub sandbox: String,
-    /// The conflicted paths, when there are any.
-    pub conflicts: Vec<String>,
+    /// The sandbox branch tip, when it is addressable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
+    /// The conflicted paths and their counts, when there are any.
+    pub conflicts: Vec<ConflictView>,
     /// The next step the user takes, when one is needed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
     /// The resolution the operation observed, when one is open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<ResolutionView>,
+    /// The sandbox tip adoption dropped, when it dropped one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<String>,
+}
+
+impl WorkspaceBlock {
+    /// Build the common workspace view from a source status.
+    ///
+    /// Operation-specific resolution and adoption details are attached by the
+    /// operation that observed them.
+    pub fn from_status(status: SourceStatus) -> Self {
+        let resolution = status.resolution.then(|| ResolutionView {
+            synced: status.synced.clone(),
+            conflicts: status.conflicts.clone(),
+            next: "resolve the conflicts in the workspace, then finish or abandon".to_string(),
+        });
+        Self {
+            state: status.state,
+            reason: status.reason,
+            synced: status.synced,
+            branch: status.branch,
+            sandbox: status.sandbox,
+            conflicts: status.conflicts,
+            next: status.next,
+            resolution,
+            dropped: None,
+        }
+    }
+}
+
+/// What one reconciliation plan achieved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reconciled {
+    /// The state after the plan ran.
+    pub(crate) state: SourceState,
+    /// The sandbox tip adoption dropped, when it dropped one.
+    pub(crate) dropped: Option<Revision>,
+    /// The model-facing block for this operation.
+    pub(crate) block: WorkspaceBlock,
 }
 
 /// One operation's result, plus the repair it performed on the way.
@@ -108,6 +201,7 @@ pub struct Performed<T> {
     /// The repair, when the operation had to recreate compute.
     pub recovery: Option<Recovery>,
     reconciliation: Option<Reconciled>,
+    recording_error: Option<String>,
 }
 
 impl<T> Performed<T> {
@@ -117,6 +211,7 @@ impl<T> Performed<T> {
             value,
             recovery: None,
             reconciliation: None,
+            recording_error: None,
         }
     }
 
@@ -126,6 +221,7 @@ impl<T> Performed<T> {
             value,
             recovery: Some(recovery),
             reconciliation: None,
+            recording_error: None,
         }
     }
 
@@ -138,14 +234,40 @@ impl<T> Performed<T> {
                 value: self.value,
                 recovery,
                 reconciliation: self.reconciliation,
+                recording_error: self.recording_error,
             }
         }
     }
 
-    /// Attach the reconciliation the operation performed.
+    /// Keep the result and attach the reconciliation the operation performed.
     pub(crate) fn with_reconciliation(mut self, reconciled: Reconciled) -> Self {
         self.reconciliation = Some(reconciled);
         self
+    }
+
+    /// Keep the result and report separately why it could not be recorded.
+    ///
+    /// The operation itself succeeded; only the snapshot that should make it
+    /// durable failed. Callers must not treat this as a failed operation.
+    pub(crate) fn with_recording_error(mut self, error: String) -> Self {
+        self.recording_error = Some(error);
+        self
+    }
+
+    /// Why the operation's result could not be recorded, when it could not.
+    pub fn recording_error(&self) -> Option<&str> {
+        self.recording_error.as_deref()
+    }
+
+    /// Map the operation's value while preserving the recovery and the
+    /// reconciliation the operation reported.
+    pub(crate) fn map<U>(self, map: impl FnOnce(T) -> U) -> Performed<U> {
+        Performed {
+            value: map(self.value),
+            recovery: self.recovery,
+            reconciliation: self.reconciliation,
+            recording_error: self.recording_error,
+        }
     }
 
     /// The source state after the reconciliation, when one ran.
@@ -266,7 +388,10 @@ pub struct Deletion {
 
 #[cfg(test)]
 mod tests {
-    use super::WorkspaceBlock;
+    use std::path::PathBuf;
+
+    use super::{ConflictView, SourceStatus, SourceStatusKind, WorkspaceBlock};
+    use crate::vcs::Conflict;
 
     fn block(
         state: &str,
@@ -275,15 +400,124 @@ mod tests {
         next: Option<&str>,
     ) -> WorkspaceBlock {
         WorkspaceBlock {
-            state: state.to_string(),
+            state: SourceStatusKind::from_facts(state == "resolving", state == "diverged"),
             reason: reason.map(str::to_string),
             synced: "s".to_string(),
             branch: "b".to_string(),
-            sandbox: "x".to_string(),
-            conflicts: conflicts.iter().map(|path| path.to_string()).collect(),
+            sandbox: Some("x".to_string()),
+            conflicts: conflicts
+                .iter()
+                .map(|path| ConflictView {
+                    path: path.to_string(),
+                    hunks: 1,
+                    sides: 2,
+                    base: true,
+                })
+                .collect(),
             next: next.map(str::to_string),
             resolution: None,
+            dropped: None,
         }
+    }
+
+    #[test]
+    fn a_conflict_view_preserves_the_vcs_conflict_details() {
+        let conflict = Conflict {
+            path: PathBuf::from("src/lib.rs"),
+            hunks: 3,
+            sides: 4,
+            base: false,
+        };
+
+        assert_eq!(
+            ConflictView::from(&conflict),
+            ConflictView {
+                path: "src/lib.rs".to_string(),
+                hunks: 3,
+                sides: 4,
+                base: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_status_block_preserves_the_complete_conflict_view() {
+        let conflict = ConflictView {
+            path: "src/lib.rs".to_string(),
+            hunks: 3,
+            sides: 2,
+            base: false,
+        };
+        let status = SourceStatus {
+            synced: "synced".to_string(),
+            branch: "branch".to_string(),
+            sandbox: Some("sandbox".to_string()),
+            ours: None,
+            state: SourceStatusKind::Diverged,
+            reason: Some("shared branch is conflicted".to_string()),
+            next: Some("resolve".to_string()),
+            resolution: false,
+            conflicts: vec![conflict.clone()],
+        };
+
+        let block = WorkspaceBlock::from_status(status);
+
+        assert_eq!(block.conflicts, vec![conflict]);
+        assert_eq!(
+            serde_json::to_value(block).expect("serialise")["conflicts"],
+            serde_json::json!([{
+                "path": "src/lib.rs",
+                "hunks": 3,
+                "sides": 2,
+                "base": false
+            }])
+        );
+    }
+
+    #[test]
+    fn a_status_block_without_a_sandbox_omits_the_empty_revision() {
+        let status = SourceStatus {
+            synced: "synced".to_string(),
+            branch: "branch".to_string(),
+            sandbox: None,
+            ours: Some("ours".to_string()),
+            state: SourceStatusKind::Resolving,
+            reason: None,
+            next: Some("recover".to_string()),
+            resolution: true,
+            conflicts: Vec::new(),
+        };
+
+        let block = WorkspaceBlock::from_status(status);
+        let json = serde_json::to_value(&block).expect("serialise");
+
+        assert!(json.get("sandbox").is_none(), "{json}");
+        assert_ne!(json["sandbox"], "");
+        assert!(block.resolution.is_some());
+        assert!(block.dropped.is_none());
+    }
+
+    #[test]
+    fn a_source_status_without_a_sandbox_keeps_the_null_field() {
+        let status = SourceStatus {
+            synced: "s".to_string(),
+            branch: "b".to_string(),
+            sandbox: None,
+            ours: None,
+            state: SourceStatusKind::Resolving,
+            reason: None,
+            next: None,
+            resolution: true,
+            conflicts: Vec::new(),
+        };
+
+        let value = serde_json::to_value(&status).expect("json");
+        assert_eq!(
+            value["sandbox"],
+            serde_json::Value::Null,
+            "the field is present as null, not omitted"
+        );
+        assert_eq!(value["state"], "resolving");
     }
 
     #[test]
@@ -305,5 +539,13 @@ mod tests {
         let text = toml::to_string(&block("clean", None, &[], None)).expect("toml");
         assert!(!text.contains("reason"), "{text}");
         assert!(!text.contains("next"), "{text}");
+    }
+
+    #[test]
+    fn a_dropped_tip_is_carried_in_the_block() {
+        let mut block = block("clean", None, &[], None);
+        block.dropped = Some("abcd".to_string());
+        let text = toml::to_string(&block).expect("toml");
+        assert!(text.contains("dropped = \"abcd\""), "{text}");
     }
 }

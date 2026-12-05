@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::process::CommandRunner;
 use crate::vcs::Error;
+
+use super::ops;
 
 /// The clone for one project.
 pub fn root(slug: &str) -> PathBuf {
@@ -18,40 +21,30 @@ pub fn workspace(root: &Path, sandbox: &str) -> PathBuf {
 }
 
 /// One sandbox's staging workspace.
-#[allow(dead_code)] // wired into staging in T-009
 pub fn reconcile(root: &Path, sandbox: &str) -> PathBuf {
     root.join("reconcile").join(sandbox)
 }
 
 /// Create the clone from `host` when it is absent, and return its root.
-#[allow(dead_code)] // wired into prepare in T-008
-pub fn ensure(root: &Path, host: &Path) -> Result<(), Error> {
+pub fn ensure(runner: &dyn CommandRunner, root: &Path, host: &Path) -> Result<(), Error> {
     if root.join(".jj").is_dir() {
         return Ok(());
     }
     if let Some(parent) = root.parent() {
         std::fs::create_dir_all(parent).map_err(Error::Io)?;
     }
-    let output = std::process::Command::new("jj")
-        .args(["git", "clone"])
-        .arg(host)
-        .arg(root)
-        .output()
-        .map_err(|error| Error::Backend {
-            operation: "clone".to_string(),
-            message: format!("could not run jj: {error}"),
-        })?;
-    if !output.status.success() {
-        return Err(Error::Backend {
-            operation: "clone".to_string(),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    Ok(())
+    let host_text = host.to_str().ok_or_else(|| Error::Backend {
+        operation: "clone".to_string(),
+        message: "the host path is not UTF-8".to_string(),
+    })?;
+    let root_text = root.to_str().ok_or_else(|| Error::Backend {
+        operation: "clone".to_string(),
+        message: "the clone path is not UTF-8".to_string(),
+    })?;
+    ops::jj_ok(runner, host, &["git", "clone", host_text, root_text])
 }
 
 /// A held clone lock.
-#[allow(dead_code)] // wired into the operations in T-008
 pub struct Lock(std::fs::File);
 
 impl Drop for Lock {
@@ -62,25 +55,37 @@ impl Drop for Lock {
 
 /// Take the clone-level lock, so snapshot, bookmark moves and staging do not
 /// interleave across the shared repository.
-#[allow(dead_code)] // wired into the operations in T-008
-pub fn lock(root: &Path) -> Result<Lock, Error> {
-    std::fs::create_dir_all(root).map_err(Error::Io)?;
-    let path = root.join(".litterbox.lock");
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(Error::Io)?;
-    file.lock().map_err(Error::Io)?;
+/// Take the clone-level lock within the caller's remaining budget.
+pub fn lock_with_timeout(root: &Path, timeout: std::time::Duration) -> Result<Lock, Error> {
+    // The lock lives beside the clone, not inside it: creating an entry in the
+    // destination would make `jj git clone` refuse a fresh clone.
+    let name = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "clone".to_string());
+    let path = root
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("{name}.litterbox.lock"));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(Error::Io)?;
+    }
+    let file = crate::process::lock_file(&path, timeout).map_err(Error::Io)?;
     Ok(Lock(file))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::Duration;
 
     use tempfile::TempDir;
+
+    use crate::process::SystemRunner;
+
+    fn runner() -> SystemRunner {
+        SystemRunner::with_budgets(Duration::from_secs(30), Duration::from_secs(60))
+    }
 
     fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
@@ -110,11 +115,42 @@ mod tests {
         let data = TempDir::new().expect("data");
         let root = data.path().join("project");
 
-        super::ensure(&root, host.path()).expect("clone");
+        super::ensure(&runner(), &root, host.path()).expect("clone");
         assert!(root.join(".jj").is_dir(), "the clone is a jj repo");
         assert!(root.join(".git").exists(), "and it is co-located");
 
-        super::ensure(&root, host.path()).expect("a second create reuses it");
+        super::ensure(&runner(), &root, host.path()).expect("a second create reuses it");
+    }
+
+    #[test]
+    fn the_initial_clone_lock_is_a_held_sibling() {
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("project");
+        let path = data.path().join("project.litterbox.lock");
+
+        let guard = super::lock_with_timeout(&root, Duration::from_secs(30)).expect("lock");
+        assert!(path.is_file(), "the lock exists before the destination");
+        assert_eq!(path.parent(), root.parent());
+        assert!(!path.starts_with(&root));
+        assert!(!root.exists(), "the clone destination is still absent");
+
+        super::ensure(&runner(), &root, host.path()).expect("clone while the guard is held");
+        assert!(root.join(".jj").is_dir());
+        assert!(root.join(".git").exists());
+
+        let competitor = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open the sibling lock");
+        assert!(
+            competitor.try_lock().is_err(),
+            "a competing guard cannot lock the held sibling"
+        );
+        drop(guard);
+        competitor
+            .try_lock()
+            .expect("the competitor acquires the released lock");
     }
 
     #[test]

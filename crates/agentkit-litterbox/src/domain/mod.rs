@@ -6,6 +6,11 @@ pub enum SandboxError {
     InvalidName { name: String, reason: String },
     #[error("Sandbox '{name}' already exists.")]
     SandboxExists { name: String },
+    #[error("Sandbox '{name}' already has a workspace at '{path}'.", path = .path.display())]
+    WorkspaceExists {
+        name: String,
+        path: std::path::PathBuf,
+    },
     #[error("Sandbox '{name}' not found.")]
     SandboxNotFound { name: String },
     #[error("SCM error: {message}")]
@@ -18,7 +23,9 @@ pub enum SandboxError {
     Config(String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ScmMode {
     Direct,
