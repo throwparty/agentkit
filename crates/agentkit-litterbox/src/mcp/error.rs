@@ -10,7 +10,7 @@ use crate::sandbox::contract::Error;
 use crate::sandbox::mapping::SurfaceClass;
 
 /// Map a configuration-loading failure, keeping a provisioning issue structured.
-pub(super) fn map_config(error: ConfigError) -> McpError {
+pub(crate) fn map_config(error: ConfigError) -> McpError {
     match error {
         ConfigError::Provisioning(issue) => {
             let mut data = serde_json::json!({
@@ -67,7 +67,7 @@ fn public_message(error: &Error) -> String {
     }
 }
 
-pub(super) fn map_contract(error: Error) -> McpError {
+pub(crate) fn map_contract(error: Error) -> McpError {
     let mut data = serde_json::json!({ "class": error.class().as_str() });
     if error.is_retryable() {
         data["retryable"] = serde_json::Value::Bool(true);
