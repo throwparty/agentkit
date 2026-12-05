@@ -396,6 +396,7 @@ impl Backend for TestBackend {
         request: &'a CreateRequest,
     ) -> BoxFuture<'a, Result<SandboxRecord, Error>> {
         Box::pin(async move {
+            request.workspace.validate()?;
             self.calls.record(format!("create:{}", request.name));
             self.requests
                 .lock()
@@ -1182,8 +1183,8 @@ mod tests {
         exercise_failed_create, exercise_lifecycle,
     };
     use crate::sandbox::contract::{
-        Backend, ContributionSort, CreateMode, CreateRequest, ResolvedStep, SandboxRecord,
-        SandboxStatus, Workspace,
+        Backend, ContributionSort, CreateMode, CreateRequest, Error, ResolvedStep, SandboxRecord,
+        SandboxStatus, Workspace, WorkspaceBinding,
     };
     use crate::sandbox::report::State;
 
@@ -1207,6 +1208,19 @@ mod tests {
         exercise_failed_create(&backend)
             .await
             .expect("a failure leaves nothing behind");
+    }
+
+    #[tokio::test]
+    async fn an_empty_bound_mask_is_refused_before_create() {
+        let backend = TestBackend::new();
+        let mut request = request(Vec::new());
+        request.workspace = Workspace::copied("/tmp/checkout");
+        request.workspace.binding = WorkspaceBinding::Bound;
+        request.workspace.masked_paths.clear();
+
+        let error = backend.create(&request).await.expect_err("empty mask");
+        assert!(matches!(error, Error::Misconfigured { .. }), "{error:?}");
+        assert!(error.to_string().contains("metadata mask"), "{error}");
     }
 
     #[test]
