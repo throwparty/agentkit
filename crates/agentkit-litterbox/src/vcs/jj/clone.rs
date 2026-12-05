@@ -55,7 +55,8 @@ impl Drop for Lock {
 
 /// Take the clone-level lock, so snapshot, bookmark moves and staging do not
 /// interleave across the shared repository.
-pub fn lock(root: &Path) -> Result<Lock, Error> {
+/// Take the clone-level lock within the caller's remaining budget.
+pub fn lock_with_timeout(root: &Path, timeout: std::time::Duration) -> Result<Lock, Error> {
     // The lock lives beside the clone, not inside it: creating an entry in the
     // destination would make `jj git clone` refuse a fresh clone.
     let name = root
@@ -69,13 +70,7 @@ pub fn lock(root: &Path) -> Result<Lock, Error> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(Error::Io)?;
     }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(Error::Io)?;
-    file.lock().map_err(Error::Io)?;
+    let file = crate::process::lock_file(&path, timeout).map_err(Error::Io)?;
     Ok(Lock(file))
 }
 
@@ -134,7 +129,7 @@ mod tests {
         let root = data.path().join("project");
         let path = data.path().join("project.litterbox.lock");
 
-        let guard = super::lock(&root).expect("lock");
+        let guard = super::lock_with_timeout(&root, Duration::from_secs(30)).expect("lock");
         assert!(path.is_file(), "the lock exists before the destination");
         assert_eq!(path.parent(), root.parent());
         assert!(!path.starts_with(&root));

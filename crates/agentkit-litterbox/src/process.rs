@@ -138,6 +138,35 @@ pub trait CommandRunner: Send + Sync {
     }
 }
 
+/// Acquire an interprocess file lock without waiting past `timeout`.
+pub fn lock_file(path: &Path, timeout: Duration) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(error) => {
+                let error: std::io::Error = error.into();
+                if error.kind() != std::io::ErrorKind::WouldBlock {
+                    return Err(error);
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("{} lock acquisition timed out", path.display()),
+                    ));
+                }
+                std::thread::sleep(std::cmp::min(POLL, deadline - now));
+            }
+        }
+    }
+}
+
 /// The runner that spawns real processes in their own process groups.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemRunner {
@@ -443,6 +472,17 @@ mod tests {
 
     fn sh(script: &str) -> Vec<String> {
         vec!["-c".to_string(), script.to_string()]
+    }
+
+    #[test]
+    fn file_lock_acquisition_is_bounded_and_recovers() {
+        let directory = tempfile::TempDir::new().expect("lock directory");
+        let path = directory.path().join("clone.lock");
+        let first = lock_file(&path, Duration::from_secs(1)).expect("first lock");
+        let error = lock_file(&path, Duration::ZERO).expect_err("contended lock");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        drop(first);
+        lock_file(&path, Duration::from_secs(1)).expect("released lock");
     }
 
     #[test]
