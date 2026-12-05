@@ -255,3 +255,21 @@ plant "crates/agentkit-litterbox/src/orchestrator/service/refs.rs" \
   "use crate::orchestrator::service::create as _;" \
   "service-shared-to-operation" \
   "service-layers"
+
+# The jj facade is the only jj surface, and its concerns share ops without
+# importing one another.
+
+plant "crates/agentkit-litterbox/src/compose.rs" \
+  "use crate::vcs::jj::refs as _;" \
+  "compose-to-jj-concern" \
+  "litterbox-compose"
+
+plant "crates/agentkit-litterbox/src/vcs/jj/tree.rs" \
+  "use crate::vcs::jj::refs as _;" \
+  "jj-concern-to-concern" \
+  "Independent scopes"
+
+plant "crates/agentkit-litterbox/src/vcs/jj/ops.rs" \
+  "use crate::vcs::jj::refs as _;" \
+  "jj-ops-to-concern" \
+  "litterbox-jj-ops"
