@@ -623,7 +623,12 @@ impl<'a> Reconciler<'a> {
         let entries = tree_entries(staging.path())
             .map_err(|error| Error::failed(format!("could not read staged entries: {error}")))?;
         let steps = replacement_steps(&deleted, &entries, &symlinks);
-        let command = replacement_command(&path, &incoming, &steps);
+        let command = replacement_command(
+            &self.selected.core().shell(&self.stored.sandbox)?,
+            &path,
+            &incoming,
+            &steps,
+        );
         let execution = self
             .selected
             .core()
@@ -788,8 +793,13 @@ fn replacement_steps(
 ///
 /// Every path and link target is passed as its own argument, so none of them
 /// becomes shell source.
-fn replacement_command(root: &str, incoming: &str, steps: &[Replacement]) -> Vec<String> {
-    let mut command = vec!["sh".to_string(), "-c".to_string()];
+fn replacement_command(
+    shell: &[String],
+    root: &str,
+    incoming: &str,
+    steps: &[Replacement],
+) -> Vec<String> {
+    let mut command = shell.to_vec();
     command.extend([
         REPLACEMENT.to_string(),
         // The word after the script is the shell's `$0`.
@@ -1145,7 +1155,9 @@ mod tests {
             &[],
             &[(link.clone(), target.clone())],
         );
+        let shell = vec!["sh".to_string(), "-c".to_string()];
         let command = replacement_command(
+            &shell,
             "/work space",
             "/work space/.litterbox-incoming-1",
             &steps,
@@ -1204,6 +1216,7 @@ mod tests {
         let entries = tree_entries(&incoming).expect("entries");
         let steps = replacement_steps(&[PathBuf::from("obsolete.txt")], &entries, &symlinks);
         let command = replacement_command(
+            &["sh".to_string(), "-c".to_string()],
             root.to_str().expect("root utf8"),
             incoming.to_str().expect("incoming utf8"),
             &steps,
