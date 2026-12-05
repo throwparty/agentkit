@@ -33,7 +33,7 @@ pub(crate) fn map_config(error: ConfigError) -> McpError {
             )
         }
         other => {
-            tracing::debug!(error = %other, "MCP configuration load failed");
+            tracing::warn!(error = %other, "MCP configuration load failed");
             let message = "the configuration could not be loaded; see the Litterbox daemon log";
             let data = serde_json::json!({
                 "class": "misconfigured",
@@ -109,7 +109,7 @@ pub(crate) fn map_contract(error: Error) -> McpError {
             data["output_untrusted"] = serde_json::Value::Bool(true);
         }
     }
-    tracing::debug!(%error, "MCP contract operation failed");
+    tracing::warn!(%error, "MCP contract operation failed");
     let message = public_message(&error);
     match error.surface_class() {
         SurfaceClass::InvalidParams => McpError::invalid_params(message, Some(data)),
