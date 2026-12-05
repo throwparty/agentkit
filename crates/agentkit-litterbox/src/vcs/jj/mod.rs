@@ -1879,13 +1879,32 @@ mod tests {
         jj(&root, &["new", &one, "-m", "two"]);
         std::fs::write(root.join("file.txt"), "two\n").expect("write");
         let two = super::ops::commit_id(&runner(), &root, "@").expect("two");
-        vcs.set_tip(&workspace, &Revision::new(two))
+        vcs.set_tip(&workspace, &Revision::new(two.clone()))
             .expect("second tip");
 
         let restored = vcs
             .restore(&workspace, &Revision::new(one.clone()))
             .expect("restore");
         assert!(restored.created);
+        assert_ne!(restored.revision.as_str(), one, "restore adds a revision");
+        assert_eq!(
+            super::ops::git(
+                &runner(),
+                &root,
+                &["rev-parse", &format!("{}^", restored.revision.as_str())],
+            )
+            .expect("restore parent"),
+            two,
+            "the restore commit descends from the pre-restore tip"
+        );
+        let working = super::ops::commit_id(&runner(), &vcs.workspace("demo"), "@")
+            .expect("working copy after restore");
+        assert_eq!(
+            super::ops::git(&runner(), &root, &["rev-parse", &format!("{working}^")])
+                .expect("working copy parent"),
+            restored.revision.as_str(),
+            "the working copy is a child of the restore commit"
+        );
         assert_eq!(vcs.tip(&workspace).expect("tip"), restored.revision);
         assert_eq!(
             vcs.sandbox_tip(&workspace).expect("sandbox tip"),
