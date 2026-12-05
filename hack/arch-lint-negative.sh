@@ -273,3 +273,26 @@ plant "crates/agentkit-litterbox/src/vcs/jj/ops.rs" \
   "use crate::vcs::jj::refs as _;" \
   "jj-ops-to-concern" \
   "litterbox-jj-ops"
+
+# The MCP facade is the only surface, leaf concerns stay leaves, and each
+# layer names only the modules it needs.
+
+plant "crates/agentkit-litterbox/src/cli.rs" \
+  "use crate::mcp::tools as _;" \
+  "cli-to-mcp-concern" \
+  "litterbox-cli"
+
+plant "crates/agentkit-litterbox/src/mcp/server.rs" \
+  "use crate::mcp::args as _;" \
+  "mcp-server-to-args" \
+  "litterbox-mcp-server"
+
+plant "crates/agentkit-litterbox/src/mcp/sandbox_tools.rs" \
+  "use crate::mcp::payload as _;" \
+  "mcp-sandbox-tools-to-payload" \
+  "litterbox-mcp-sandbox-tools"
+
+plant "crates/agentkit-litterbox/src/mcp/args.rs" \
+  "use crate::mcp::payload as _;" \
+  "mcp-args-to-payload" \
+  "Independent scopes"

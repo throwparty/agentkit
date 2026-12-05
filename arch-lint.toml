@@ -261,6 +261,46 @@ to = [
 message = "the MCP server reaches a backend through the orchestrator and the registry, never its module; branches, bare clones and the provisioning resolver are the orchestrator's business."
 
 [[deny-scope-dep]]
+from = "litterbox-cli"
+to = [
+  "litterbox-mcp-args",
+  "litterbox-mcp-payload",
+  "litterbox-mcp-sandbox-tools",
+  "litterbox-mcp-server",
+  "litterbox-mcp-tool-error",
+  "litterbox-mcp-tools"
+]
+message = "the MCP facade is the only MCP surface; the CLI runs it, never its concerns."
+
+[[independent]]
+name = "mcp-leaves"
+scopes = [
+  "litterbox-mcp-args",
+  "litterbox-mcp-payload",
+  "litterbox-mcp-tool-error"
+]
+
+[[deny-scope-dep]]
+from = "litterbox-mcp-sandbox-tools"
+to = [
+  "litterbox-mcp-args",
+  "litterbox-mcp-payload",
+  "litterbox-mcp-server",
+  "litterbox-mcp-tools"
+]
+message = "a sandbox tool reports a ToolError; it does not shape payloads, resolve projects or serve tools."
+
+[[deny-scope-dep]]
+from = "litterbox-mcp-server"
+to = [
+  "litterbox-mcp-args",
+  "litterbox-mcp-payload",
+  "litterbox-mcp-sandbox-tools",
+  "litterbox-mcp-tool-error"
+]
+message = "the server owns startup and project resolution; tool arguments, payloads and failures belong to the tool layer."
+
+[[deny-scope-dep]]
 from = "litterbox-config"
 to = [
   "litterbox-backend-docker",
@@ -662,6 +702,33 @@ paths = [
   "crates/agentkit-litterbox/src/mcp.rs",
   "crates/agentkit-litterbox/src/mcp/**"
 ]
+
+# The MCP server's concerns. `mcp.rs` re-exports the server; every other file
+# is reached through the module that owns it.
+
+[[scopes]]
+name = "litterbox-mcp-args"
+paths = ["crates/agentkit-litterbox/src/mcp/args.rs"]
+
+[[scopes]]
+name = "litterbox-mcp-payload"
+paths = ["crates/agentkit-litterbox/src/mcp/payload.rs"]
+
+[[scopes]]
+name = "litterbox-mcp-sandbox-tools"
+paths = ["crates/agentkit-litterbox/src/mcp/sandbox_tools.rs"]
+
+[[scopes]]
+name = "litterbox-mcp-server"
+paths = ["crates/agentkit-litterbox/src/mcp/server.rs"]
+
+[[scopes]]
+name = "litterbox-mcp-tool-error"
+paths = ["crates/agentkit-litterbox/src/mcp/tool_error.rs"]
+
+[[scopes]]
+name = "litterbox-mcp-tools"
+paths = ["crates/agentkit-litterbox/src/mcp/tools.rs"]
 
 [[scopes]]
 name = "litterbox-config"
