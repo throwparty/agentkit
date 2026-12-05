@@ -332,11 +332,11 @@ fn handle_remote(backend: Option<String>, name: String) -> ExitCode {
 
 /// The fetch a checkout runs to see Litterbox's branches.
 ///
-/// jj owns the refspecs in its own configuration and rejects the Git backend's
-/// workspaces refspec, so it gets a jj command instead.
+/// A jj store is exposed as an ordinary Git remote because the user's checkout
+/// need not be a jj repository. Only its shared branches are fetchable.
 fn remote_fetch_command(tool: &str, name: &str) -> String {
     match tool {
-        "jj" => format!("jj git fetch --remote {name}"),
+        "jj" => format!("git fetch {name} '+refs/heads/litterbox/*:refs/remotes/{name}/*'"),
         _ => format!(
             "git fetch {name} '+refs/heads/litterbox/*:refs/remotes/{name}/*' \
              '+refs/litterbox/workspaces/*:refs/remotes/{name}/workspaces/*'"
@@ -1506,8 +1506,8 @@ mod tests {
     fn the_fetch_instruction_matches_the_selected_tool() {
         assert_eq!(
             remote_fetch_command("jj", "litterbox"),
-            "jj git fetch --remote litterbox",
-            "jj rejects the Git backend's workspaces refspec"
+            "git fetch litterbox '+refs/heads/litterbox/*:refs/remotes/litterbox/*'",
+            "an ordinary Git checkout can fetch the jj shared branches"
         );
         assert_eq!(
             remote_fetch_command("git", "litterbox"),
