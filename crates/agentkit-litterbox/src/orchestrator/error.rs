@@ -1,5 +1,6 @@
 //! Error conversion shared by orchestration collaborators.
 
+use crate::metadata_store::StoredRestore;
 use crate::sandbox::contract::Error;
 use crate::vcs::Error as VcsError;
 
@@ -24,5 +25,16 @@ pub(crate) fn contract_error(error: VcsError) -> Error {
         VcsError::Io(source) => Error::failed(source.to_string()),
         VcsError::Backend { message, .. } => Error::failed(message),
         VcsError::Raced => Error::failed("the branch moved during the operation".to_string()),
+    }
+}
+
+/// Explain how to finish an interrupted restore before starting another.
+pub(crate) fn pending_restore_error(name: &str, pending: &StoredRestore) -> Error {
+    Error::Denied {
+        operation: "restore".to_string(),
+        reason: format!(
+            "restore of '{name}' to {} is incomplete; rerun `litterbox restore {name} {}` to finish it before other sandbox work",
+            pending.target, pending.requested
+        ),
     }
 }

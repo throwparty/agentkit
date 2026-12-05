@@ -9,11 +9,10 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 use crate::metadata_store::{self, StoredMerge, StoredSandbox};
-use crate::orchestrator::error::contract_error;
+use crate::orchestrator::error::{contract_error, pending_restore_error};
 use crate::orchestrator::outcome::{
-    ConflictView, ResolutionView, SourceStatus, SourceStatusKind, WorkspaceBlock,
+    ConflictView, Reconciled, ResolutionView, SourceStatus, SourceStatusKind, WorkspaceBlock,
 };
-use crate::orchestrator::restore::pending_restore_error;
 use crate::orchestrator::source::{self, Action, Merge, SourceState, Step};
 use crate::sandbox::contract::{Error, SnapshotSelector, WorkspaceBinding};
 use crate::sandbox::selected::Selected;
@@ -21,17 +20,6 @@ use crate::vcs::{Conflict, Revision, TreeId, Vcs, Workspace};
 
 /// How many times a race with the user's own push is retried.
 const MAX_ATTEMPTS: usize = 3;
-
-/// What one plan execution achieved.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Reconciled {
-    /// The state after the plan ran.
-    pub(crate) state: SourceState,
-    /// The sandbox tip adoption dropped, when it dropped one.
-    pub(crate) dropped: Option<Revision>,
-    /// The model-facing block for this operation.
-    pub(crate) block: WorkspaceBlock,
-}
 
 /// The directory a snapshot reads, and the temporary one that may own it.
 struct WorkspaceSource {
