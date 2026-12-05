@@ -2522,6 +2522,8 @@ mod seam_tests {
             .expect("restore");
         assert_eq!(restored.target, "target");
         assert_eq!(restored.revision, "target");
+        assert_eq!(restored.sandbox, "demo");
+        assert!(restored.created);
         assert_eq!(restored.workspace, WorkspaceOutcome::Replaced);
         assert_eq!(
             vcs.restored(),
@@ -2789,10 +2791,57 @@ mod seam_tests {
 
         assert_eq!(restored.target, "target");
         assert_eq!(restored.revision, "target");
+        assert_eq!(restored.sandbox, "demo");
+        assert!(restored.created);
         assert_eq!(restored.workspace, WorkspaceOutcome::Deferred);
         assert_eq!(
             vcs.restored(),
             vec![("branch".to_string(), "target".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_a_bound_sandbox_reports_every_result_field() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_tip("branch")
+                .with_synced("branch")
+                .with_sandbox_tip("branch")
+                .with_bindings(BindingSupport::Both)
+                .with_history(vec![
+                    HistoryStep {
+                        revision: Revision::new("branch"),
+                        time: 2,
+                        description: "current".to_string(),
+                        synced: false,
+                    },
+                    HistoryStep {
+                        revision: Revision::new("target"),
+                        time: 1,
+                        description: "older".to_string(),
+                        synced: false,
+                    },
+                ]),
+        );
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs.clone())
+            .with_binding(Some(WorkspaceBinding::Bound));
+        sandboxes.create("demo").await.expect("create");
+
+        let restored = sandboxes
+            .restore("demo", "2", RestoreFlags::default())
+            .await
+            .expect("bound restore");
+
+        assert_eq!(restored.sandbox, "demo");
+        assert_eq!(restored.target, "target");
+        assert_eq!(restored.revision, "target");
+        assert!(restored.created);
+        assert_eq!(restored.workspace, WorkspaceOutcome::UpdatedByVcs);
+        assert!(
+            vcs.deleted_calls().is_empty(),
+            "the VCS updates a bound workspace"
         );
     }
 
