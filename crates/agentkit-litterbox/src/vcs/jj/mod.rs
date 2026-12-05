@@ -46,6 +46,11 @@ fn system_runner() -> SystemRunner {
     SystemRunner::with_budgets(Duration::from_secs(30), Duration::from_secs(5 * 60))
 }
 
+/// The clone path for one project.
+pub(crate) fn store_path(project_slug: &str) -> PathBuf {
+    clone::root(project_slug)
+}
+
 impl JjVcs {
     /// Build the backend for one project.
     pub fn open(project_slug: &str, config: Option<String>) -> Result<Self, SandboxError> {
