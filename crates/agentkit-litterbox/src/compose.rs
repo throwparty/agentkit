@@ -511,8 +511,21 @@ mod tests {
         );
         assert_eq!(
             vcs.synced(&workspace).expect("adopted synced"),
-            crate::vcs::Revision::new(rewritten)
+            crate::vcs::Revision::new(rewritten.clone())
         );
+
+        jj(&root, &["new", &rewritten, "-m", "third"]);
+        std::fs::write(root.join("file.txt"), "third\n").expect("third content");
+        let third = jj(&root, &["log", "--no-graph", "-r", "@", "-T", "commit_id"]);
+        vcs.set_tip(&workspace, &crate::vcs::Revision::new(third))
+            .expect("third shared tip");
+        let staged = sandboxes.stage("demo").await.expect("stage");
+        std::fs::write(staged.path.join("file.txt"), "resolved\n").expect("resolve");
+        jj(&staged.path, &["new", "-m", "resolved"]);
+        sandboxes.finish("demo").await.expect("finish");
+        let discarded = sandboxes.stage("demo").await.expect("stage again");
+        sandboxes.abort_stage("demo").await.expect("discard");
+        assert!(!discarded.path.exists());
     }
 
     fn remote_config(slug: &str) -> Config {
