@@ -529,8 +529,12 @@ fn snapshot_revision(
         current: &Path,
         hasher: &mut std::collections::hash_map::DefaultHasher,
     ) -> std::io::Result<()> {
-        let mut entries: Vec<std::fs::DirEntry> =
-            std::fs::read_dir(current)?.collect::<Result<_, _>>()?;
+        let read = match std::fs::read_dir(current) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut entries: Vec<std::fs::DirEntry> = read.collect::<Result<_, _>>()?;
         entries.sort_by_key(std::fs::DirEntry::path);
         for entry in entries {
             let path = entry.path();
