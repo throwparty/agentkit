@@ -3020,6 +3020,75 @@ mod tests {
     }
 
     #[test]
+    fn prepare_rolls_back_every_partial_creation_step() {
+        for step in ["workspace-add", "write-synced", "write-sandbox"] {
+            let host = repository();
+            let data = TempDir::new().expect("data");
+            let root = data.path().join("clone");
+            let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+            let base =
+                super::ops::git(&runner(), host.path(), &["rev-parse", "HEAD"]).expect("host head");
+            let workspace = vcs.workspace("demo");
+            let (program, args) = match step {
+                "workspace-add" => (
+                    "jj",
+                    vec![
+                        "workspace".to_string(),
+                        "add".to_string(),
+                        "--name".to_string(),
+                        "demo".to_string(),
+                        "-r".to_string(),
+                        base.clone(),
+                        workspace.display().to_string(),
+                    ],
+                ),
+                "write-synced" => (
+                    "git",
+                    vec![
+                        "update-ref".to_string(),
+                        super::synced_ref("demo"),
+                        base.clone(),
+                    ],
+                ),
+                _ => (
+                    "git",
+                    vec![
+                        "update-ref".to_string(),
+                        super::sandbox_ref("demo"),
+                        base.clone(),
+                    ],
+                ),
+            };
+            let vcs = vcs.with_runner(std::sync::Arc::new(FailingRunner::new(
+                program,
+                args,
+                &format!("injected {step} failure"),
+            )));
+
+            vcs.prepare("demo").expect_err("injected prepare failure");
+            assert!(!workspace.exists(), "{step}: workspace directory removed");
+            assert!(
+                !super::ops::workspaces(&runner(), &root)
+                    .expect("workspace list")
+                    .iter()
+                    .any(|name| name == "demo"),
+                "{step}: workspace registration removed"
+            );
+            for reference in [
+                format!("refs/heads/{}", super::branch_name("demo")),
+                super::synced_ref("demo"),
+                super::sandbox_ref("demo"),
+            ] {
+                assert!(
+                    super::ops::git(&runner(), &root, &["rev-parse", "--verify", &reference])
+                        .is_err(),
+                    "{step}: {reference} removed"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_sandbox_prepares_snapshots_and_advances() {
         // jj needs an identity to snapshot the working copy.
         unsafe {
