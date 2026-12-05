@@ -6,8 +6,8 @@
 
 mod bookmarks;
 mod clone;
-mod conflicts;
 mod config;
+mod conflicts;
 mod history;
 mod materialise;
 mod ops;
@@ -20,9 +20,7 @@ pub use config::JjVcsConfig;
 
 use conflicts::merge_conflicts;
 use refs::{branch_name, sandbox_of, synced_ref};
-use tree::{
-    SelectAll, copy_tree, path_has, raw_paths, tree_from_dir, tree_from_dir_seeded,
-};
+use tree::{SelectAll, copy_tree, path_has, raw_paths, tree_from_dir, tree_from_dir_seeded};
 use workspaces::staging_name;
 
 use std::path::{Path, PathBuf};
@@ -135,18 +133,15 @@ impl JjVcs {
             _file: file,
         })
     }
-
-
 }
-
 
 fn unsupported(operation: &str) -> Error {
     Error::Unsupported {
         operation: operation.to_string(),
         backend: "jj".to_string(),
         primitive: "the jj backend".to_string(),
-        reason: "it is not implemented in this change".to_string(),
-        remedy: "use the git backend for now".to_string(),
+        reason: "the jj backend does not expose this operation".to_string(),
+        remedy: "use the git backend".to_string(),
     }
 }
 
@@ -428,10 +423,6 @@ impl Vcs for JjVcs {
         // workspace changed tools. Repointing is safe: Litterbox created that
         // URL. The Git backend's workspaces refspec is dropped, because jj
         // accepts only refs/heads/ as a fetch source.
-        let root = self.root.to_str().ok_or_else(|| Error::Backend {
-            operation: "expose".to_string(),
-            message: "the clone path is not UTF-8".to_string(),
-        })?;
         ops::git(
             self.runner(),
             &self.host,
