@@ -9,7 +9,6 @@ use crate::sandbox::selected::Selected;
 use super::{Sandboxes, refs::unsupported};
 
 impl Sandboxes {
-
     pub(super) fn stored(&self, name: &str) -> Result<StoredSandbox, Error> {
         let name = self.valid_name(name)?;
         match metadata_store::load_sandbox_at(&self.records_dir, &name)? {
@@ -72,7 +71,11 @@ impl Sandboxes {
         Ok(())
     }
 
-    pub(super) async fn select_for(&self, record: &SandboxRecord, operation: &str) -> Result<Selected, Error> {
+    pub(super) async fn select_for(
+        &self,
+        record: &SandboxRecord,
+        operation: &str,
+    ) -> Result<Selected, Error> {
         if let Some(fixed) = &self.fixed {
             self.ensure_owned(record, fixed.name(), operation)?;
             return Ok(fixed.clone());

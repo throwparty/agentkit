@@ -114,7 +114,11 @@ impl Sandboxes {
     }
 
     /// The continuation for an open resolution whose sandbox revision is gone.
-    pub(super) fn absent_sandbox_next(&self, stored: &StoredSandbox, shared: Option<&Revision>) -> String {
+    pub(super) fn absent_sandbox_next(
+        &self,
+        stored: &StoredSandbox,
+        shared: Option<&Revision>,
+    ) -> String {
         let name = &stored.sandbox.name;
         let ours = stored
             .resolution

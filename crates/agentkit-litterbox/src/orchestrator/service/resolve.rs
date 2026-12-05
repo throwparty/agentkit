@@ -1,6 +1,8 @@
 use crate::orchestrator::error::contract_error;
 use crate::orchestrator::outcome::{Performed, SourceStatus};
-use crate::orchestrator::resolve::{Resolved, Resolver, refuse_while_publishing, require_cas_facts};
+use crate::orchestrator::resolve::{
+    Resolved, Resolver, refuse_while_publishing, require_cas_facts,
+};
 use crate::sandbox::contract::Error;
 use crate::vcs::{Error as VcsError, Revision, Workspace as VcsWorkspace};
 
@@ -179,5 +181,4 @@ impl Sandboxes {
             .ok_or_else(|| Error::failed(format!("{path} is not in the {side} side")))?;
         Ok(String::from_utf8_lossy(&bytes).to_string())
     }
-
 }
