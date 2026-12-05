@@ -525,6 +525,17 @@ mod tests {
         assert!(error.contains("deadline"), "{error}");
     }
 
+    #[test]
+    fn a_running_captured_command_exceeds_its_budget() {
+        let runner = SystemRunner::with_budgets(Duration::from_millis(25), Duration::from_secs(5));
+        let started = Instant::now();
+        let error = runner
+            .run("sh", &sh("sleep 5"), None, None)
+            .expect_err("the running command exceeds its budget");
+        assert!(error.contains("deadline"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
     #[cfg(target_os = "linux")]
     fn process_is_live(pid: i32) -> bool {
         // SAFETY: signal zero only probes the pid and sends no signal.
@@ -577,6 +588,45 @@ mod tests {
             !process_is_live(descendant.expect("descendant")),
             "the whole process group was killed"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_stream_and_its_descendant_exceed_the_stream_budget() {
+        let runner = SystemRunner::with_budgets(Duration::from_secs(5), Duration::from_millis(100));
+        let mut leader = None;
+        let mut descendant = None;
+        let mut consume = |stdout: &mut dyn Read| {
+            let mut line = String::new();
+            BufReader::new(&mut *stdout)
+                .read_line(&mut line)
+                .map_err(|error| error.to_string())?;
+            let mut pids = line
+                .split_whitespace()
+                .map(|pid| pid.parse::<i32>().map_err(|error| error.to_string()));
+            leader = Some(pids.next().expect("leader pid")?);
+            descendant = Some(pids.next().expect("descendant pid")?);
+            stdout
+                .read_to_end(&mut Vec::new())
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        };
+        let error = runner
+            .run_stream(
+                "sh",
+                &sh(
+                    "while :; do :; done & child=$!; printf '%s %s\\n' \"$$\" \"$child\"; \
+                     while :; do printf x; done",
+                ),
+                None,
+                None,
+                4096,
+                &mut consume,
+            )
+            .expect_err("the stream exceeds its budget");
+        assert!(error.contains("deadline"), "{error}");
+        assert!(!process_is_live(leader.expect("leader")));
+        assert!(!process_is_live(descendant.expect("descendant")));
     }
 
     #[test]
