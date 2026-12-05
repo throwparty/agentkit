@@ -170,10 +170,21 @@ pub(crate) fn marker_conflicts(
         let Some((_, path)) = text.split_once(':') else {
             continue;
         };
-        let shown = match git(repo, &["show", &format!("{revision}:{path}")]) {
-            Ok(output) if output.success() => output,
-            _ => continue,
-        };
+        // A path the grep listed exists in the revision. If it cannot be read,
+        // its marker count is unknown: refusing is the only safe answer, since
+        // treating it as clean would let a restore skip the conflict.
+        let shown = git(repo, &["show", &format!("{revision}:{path}")]).map_err(|error| {
+            VcsError::Backend {
+                operation: "read a conflicted path".to_string(),
+                message: format!("{path}: {error}"),
+            }
+        })?;
+        if !shown.success() {
+            return Err(VcsError::Backend {
+                operation: "read a conflicted path".to_string(),
+                message: format!("{path}: {}", shown.stderr_text().trim()),
+            });
+        }
         let content = String::from_utf8_lossy(&shown.stdout);
         let hunks = content
             .lines()
