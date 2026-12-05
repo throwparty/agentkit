@@ -4193,7 +4193,7 @@ mod seam_tests {
         let dir = scratch();
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
-        let (sandboxes, _vcs) = orchestrator(
+        let (sandboxes, vcs) = orchestrator(
             dir.path(),
             records.path().to_path_buf(),
             backend.clone(),
@@ -4210,6 +4210,11 @@ mod seam_tests {
         let recovery = performed.recovery.expect("the repair is reported");
         assert_eq!(recovery.sandbox, "demo");
         assert_eq!(recovery.branch, "litterbox/demo");
+        assert_eq!(
+            vcs.restored_workspaces(),
+            vec![("litterbox/demo".to_string(), "0123456789abcdef".to_string())],
+            "repair restores the workspace once at the sandbox revision"
+        );
     }
 
     #[tokio::test]
@@ -4354,6 +4359,14 @@ mod seam_tests {
                 .map(|(_, revision)| revision.as_str()),
             Some("resolution-revision"),
             "the revision under resolution is materialised"
+        );
+        assert_eq!(
+            vcs.restored_workspaces(),
+            vec![(
+                "litterbox/demo".to_string(),
+                "resolution-revision".to_string()
+            )],
+            "repair restores the resolution workspace once"
         );
 
         let stored = metadata_store::load_sandbox_at(records.path(), "demo")
