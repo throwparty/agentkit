@@ -1042,7 +1042,7 @@ impl Sandboxes {
                     }
                     listing.sources.insert(
                         stored.sandbox.name.clone(),
-                        source_state(&stored, None).to_string(),
+                        source_state(&stored, None).as_str().to_string(),
                     );
                     listing.sandboxes.push(stored.sandbox);
                 }
@@ -1833,7 +1833,7 @@ impl Sandboxes {
         Ok(HistoryReport {
             sandbox: stored.sandbox.name,
             steps,
-            state: state.to_string(),
+            state,
             sandbox_tip,
             next,
         })
@@ -2063,7 +2063,7 @@ impl Sandboxes {
                     branch: branch.as_str().to_string(),
                     sandbox: None,
                     ours,
-                    state: source_state(&stored, None).to_string(),
+                    state: source_state(&stored, None),
                     reason: None,
                     next: Some(self.absent_sandbox_next(&stored, Some(&branch))),
                     resolution: true,
@@ -2102,7 +2102,7 @@ impl Sandboxes {
             branch: branch.as_str().to_string(),
             sandbox: Some(sandbox.as_str().to_string()),
             ours,
-            state: state.to_string(),
+            state,
             reason,
             next: None,
             resolution: resolving,

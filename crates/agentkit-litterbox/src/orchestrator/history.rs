@@ -1,3 +1,4 @@
+use crate::orchestrator::outcome::SourceStatusKind;
 use crate::vcs::HistoryStep;
 
 /// The operator's view of one sandbox's history.
@@ -8,7 +9,7 @@ pub struct HistoryReport {
     /// The steps, newest first.
     pub steps: Vec<HistoryStep>,
     /// `clean`, `diverged` or `resolving`.
-    pub state: String,
+    pub state: SourceStatusKind,
     /// The sandbox branch commit, when it is readable.
     pub sandbox_tip: Option<String>,
     /// The next command, when the sandbox needs one.
