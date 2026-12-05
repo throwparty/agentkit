@@ -1,4 +1,4 @@
-use crate::orchestrator::error::contract_error;
+use crate::orchestrator::error::{contract_error, pending_restore_error};
 use crate::orchestrator::outcome::{Performed, SourceStatus};
 use crate::orchestrator::resolve::{
     Resolved, Resolver, refuse_while_publishing, require_cas_facts,
@@ -12,6 +12,10 @@ use crate::orchestrator::report::source_state;
 impl Sandboxes {
     pub(crate) async fn begin_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
         let _lock = self.acquire_lock(name, "resolve-begin").await?;
+        let stored = self.stored(name)?;
+        if let Some(pending) = &stored.restore {
+            return Err(pending_restore_error(&stored.sandbox.name, pending));
+        }
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -26,10 +30,11 @@ impl Sandboxes {
     /// Finish a resolution, failing while the working copy still conflicts.
     pub(crate) async fn finish_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
         let _lock = self.acquire_lock(name, "resolve-finish").await?;
-        refuse_while_publishing(
-            self.stored(name)?.resolution.as_ref(),
-            "finish a resolution",
-        )?;
+        let current = self.stored(name)?;
+        if let Some(pending) = &current.restore {
+            return Err(pending_restore_error(&current.sandbox.name, pending));
+        }
+        refuse_while_publishing(current.resolution.as_ref(), "finish a resolution")?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self
@@ -45,6 +50,10 @@ impl Sandboxes {
         name: &str,
     ) -> Result<Performed<Resolved>, Error> {
         let _lock = self.acquire_lock(name, "resolve-abandon").await?;
+        let stored = self.stored(name)?;
+        if let Some(pending) = &stored.restore {
+            return Err(pending_restore_error(&stored.sandbox.name, pending));
+        }
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
         let stored = self.stored(name)?;
         let selected = self

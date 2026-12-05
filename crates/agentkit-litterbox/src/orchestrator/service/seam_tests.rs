@@ -618,6 +618,11 @@ async fn restoring_a_paused_copied_sandbox_defers_its_workspace() {
         pending.restore.is_some(),
         "a deferred restore keeps its journal so a retry applies it"
     );
+    let error = sandboxes
+        .begin_resolution("demo")
+        .await
+        .expect_err("a pending restore refuses resolution");
+    assert!(error.to_string().contains("restore"), "{error}");
 
     sandboxes.resume("demo").await.expect("resume");
     let retried = sandboxes
