@@ -549,6 +549,22 @@ mod tests {
             .is_none_or(|rest| !rest.starts_with("Z "))
     }
 
+    /// Wait for a killed process to leave `/proc`.
+    ///
+    /// A group kill only queues SIGKILL; a member still holds the CPU until it
+    /// takes the signal, so liveness right after the kill proves nothing.
+    #[cfg(target_os = "linux")]
+    fn assert_killed(pid: i32, who: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_is_live(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "{who} (pid {pid}) survived the process-group kill"
+            );
+            std::thread::sleep(POLL);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn cancelling_a_stream_kills_and_reaps_its_process_group() {
@@ -581,14 +597,8 @@ mod tests {
             )
             .expect_err("the consumer cancels the producer");
         assert_eq!(error, "archive unpacking cancelled");
-        assert!(
-            !process_is_live(leader.expect("leader")),
-            "leader was reaped"
-        );
-        assert!(
-            !process_is_live(descendant.expect("descendant")),
-            "the whole process group was killed"
-        );
+        assert_killed(leader.expect("leader"), "the leader");
+        assert_killed(descendant.expect("descendant"), "a group member");
     }
 
     #[cfg(target_os = "linux")]
@@ -626,8 +636,8 @@ mod tests {
             )
             .expect_err("the stream exceeds its budget");
         assert!(error.contains("deadline"), "{error}");
-        assert!(!process_is_live(leader.expect("leader")));
-        assert!(!process_is_live(descendant.expect("descendant")));
+        assert_killed(leader.expect("leader"), "the leader");
+        assert_killed(descendant.expect("descendant"), "a group member");
     }
 
     #[test]
