@@ -182,6 +182,7 @@ pub struct TestBackend {
     upload_faults: Mutex<Vec<FaultPoint>>,
     exec_faults: Mutex<Vec<String>>,
     inspect_faults: Mutex<Vec<String>>,
+    replacement_fault: Mutex<bool>,
 }
 
 impl Default for TestBackend {
@@ -213,6 +214,7 @@ impl TestBackend {
             upload_faults: Mutex::new(Vec::new()),
             exec_faults: Mutex::new(Vec::new()),
             inspect_faults: Mutex::new(Vec::new()),
+            replacement_fault: Mutex::new(false),
         }
     }
 
@@ -329,6 +331,28 @@ impl TestBackend {
             .push(stderr.to_string());
     }
 
+    /// Stop a replacement after its first deleted path.
+    pub fn fail_next_replacement(&self) {
+        *self.replacement_fault.lock().expect("test backend lock") = true;
+    }
+
+    /// Seed one sandbox file.
+    pub fn insert_file(&self, path: &str, contents: &[u8]) {
+        self.files
+            .lock()
+            .expect("test backend lock")
+            .insert(path.to_string(), contents.to_vec());
+    }
+
+    /// Read one sandbox file.
+    pub fn file(&self, path: &str) -> Option<Vec<u8>> {
+        self.files
+            .lock()
+            .expect("test backend lock")
+            .get(path)
+            .cloned()
+    }
+
     /// Fail the next inspection with this diagnostic.
     pub fn fail_next_inspect(&self, message: &str) {
         self.inspect_faults
@@ -362,6 +386,64 @@ impl TestBackend {
             .expect("test backend lock")
             .get(name)
             .cloned()
+    }
+
+    fn apply_replacement(&self, command: &[String]) -> Result<Execution, Error> {
+        let root = &command[4];
+        let incoming = &command[5];
+        let deleted_count = command[6].parse::<usize>().expect("deleted count");
+        let entry_count = command[7].parse::<usize>().expect("entry count");
+        let partial =
+            std::mem::take(&mut *self.replacement_fault.lock().expect("test backend lock"));
+        let mut files = self
+            .files
+            .lock()
+            .map_err(|_| Error::failed("test backend lock poisoned"))?;
+        for (index, relative) in command[9..9 + deleted_count].iter().enumerate() {
+            let target = format!("{root}/{relative}");
+            files.remove(&target);
+            let prefix = format!("{target}/");
+            files.retain(|path, _| !path.starts_with(&prefix));
+            if partial && index == 0 {
+                return Ok(Execution {
+                    exit_code: 1,
+                    stdout: String::new(),
+                    stderr: "injected partial replacement".to_string(),
+                });
+            }
+        }
+        let entries = 9 + deleted_count;
+        for index in 0..entry_count {
+            let relative = &command[entries + index * 2 + 1];
+            let target = format!("{root}/{relative}");
+            files.remove(&target);
+            let prefix = format!("{target}/");
+            files.retain(|path, _| !path.starts_with(&prefix));
+            if partial && deleted_count == 0 && index == 0 {
+                return Ok(Execution {
+                    exit_code: 1,
+                    stdout: String::new(),
+                    stderr: "injected partial replacement".to_string(),
+                });
+            }
+        }
+        let prefix = format!("{incoming}/");
+        let moved: Vec<(String, String, Vec<u8>)> = files
+            .iter()
+            .filter_map(|(path, bytes)| {
+                path.strip_prefix(&prefix)
+                    .map(|relative| (path.clone(), format!("{root}/{relative}"), bytes.clone()))
+            })
+            .collect();
+        for (source, target, bytes) in moved {
+            files.remove(&source);
+            files.insert(target, bytes);
+        }
+        Ok(Execution {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
     }
 
     fn take_upload_fault(&self, point: FaultPoint) -> Result<(), Error> {
@@ -541,6 +623,14 @@ impl Backend for TestBackend {
                     stdout: String::new(),
                     stderr,
                 });
+            }
+            if command
+                .get(3)
+                .is_some_and(|marker| marker == "litterbox-replace")
+            {
+                let execution = self.apply_replacement(command)?;
+                self.calls.record(format!("exec:{}:end", sandbox.name));
+                return Ok(execution);
             }
             let script = command.last().cloned().unwrap_or_default();
             if let Some(path) = script.split_whitespace().find(|part| part.starts_with('/')) {
