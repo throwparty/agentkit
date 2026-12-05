@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use crate::vcs::Error;
 
+use super::JjVcs;
 use super::clone;
 use super::ops;
-use super::JjVcs;
 
 impl JjVcs {
     pub(super) fn workspace(&self, sandbox: &str) -> PathBuf {
