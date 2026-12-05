@@ -2580,8 +2580,114 @@ mod tests {
 
         assert_eq!(ports.content.len(), 2, "{ports:?}");
         assert_eq!(status.content.len(), 2, "{status:?}");
+        let ports_block = serde_json::to_value(&ports.content[1]).expect("ports workspace block");
+        assert!(ports_block.to_string().contains("clean"), "{ports_block}");
         let block = serde_json::to_value(&status.content[1]).expect("workspace block");
         assert!(block.to_string().contains("clean"), "{block}");
+    }
+
+    #[tokio::test]
+    async fn reconcile_and_side_read_append_workspace_blocks() {
+        async fn server(
+            records: &Path,
+            vcs: Arc<TestVcs>,
+            backend: Arc<TestBackend>,
+        ) -> SandboxServer {
+            let project = Sandboxes::for_test(
+                Config::default(),
+                vcs,
+                false,
+                "project".to_string(),
+                records.to_path_buf(),
+                Selected::new("test", backend.clone()).with_lifecycle(backend),
+            )
+            .with_source(RecordedSource::Jj);
+            project.create("demo").await.expect("create");
+            let record_lookup: Arc<RecordLookup> = Arc::new(|_, _| Ok(None));
+            let open_recorded: Arc<OpenRecorded> = Arc::new(|_, _| unreachable!());
+            server_with_startup(Config::default(), project, record_lookup, open_recorded)
+        }
+
+        for action in ["begin", "finish", "abandon"] {
+            let records = TempDir::new().expect("records");
+            let vcs = if action == "begin" {
+                Arc::new(TestVcs::new().with_conflicts_for("resolution-revision", &["file.txt"]))
+            } else {
+                Arc::new(TestVcs::new())
+            };
+            let server = server(records.path(), vcs, Arc::new(TestBackend::new())).await;
+            if action != "begin" {
+                let loaded = crate::metadata_store::load_sandbox_at(records.path(), "demo")
+                    .expect("load")
+                    .expect("record");
+                let crate::metadata_store::LoadedSandbox::Current(mut stored) = loaded else {
+                    panic!("current record");
+                };
+                stored.resolution = Some(crate::metadata_store::StoredResolution {
+                    phase: crate::metadata_store::ResolutionPhase::Resolving,
+                    resolved: None,
+                    synced: "synced".to_string(),
+                    ours: "ours".to_string(),
+                    conflict: "conflict".to_string(),
+                    theirs: "theirs".to_string(),
+                });
+                crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored)
+                    .expect("resolution");
+            }
+
+            let result = server
+                .sandbox_reconcile(Parameters(SandboxReconcileArgs {
+                    sandbox: "demo".to_string(),
+                    action: Some(action.to_string()),
+                }))
+                .await
+                .expect("reconcile result");
+            assert!(result.content.len() >= 2, "{action}: {result:?}");
+            let block = serde_json::to_value(&result.content[1]).expect("workspace block");
+            let expected = if action == "begin" {
+                "resolving"
+            } else {
+                "clean"
+            };
+            assert!(block.to_string().contains(expected), "{action}: {block}");
+        }
+
+        let records = TempDir::new().expect("records");
+        let server = server(
+            records.path(),
+            Arc::new(TestVcs::new()),
+            Arc::new(TestBackend::new()),
+        )
+        .await;
+        let loaded = crate::metadata_store::load_sandbox_at(records.path(), "demo")
+            .expect("load")
+            .expect("record");
+        let crate::metadata_store::LoadedSandbox::Current(mut stored) = loaded else {
+            panic!("current record");
+        };
+        stored.resolution = Some(crate::metadata_store::StoredResolution {
+            phase: crate::metadata_store::ResolutionPhase::Resolving,
+            resolved: None,
+            synced: "synced".to_string(),
+            ours: "ours".to_string(),
+            conflict: "conflict".to_string(),
+            theirs: "theirs".to_string(),
+        });
+        crate::metadata_store::store_sandbox_at(records.path(), "demo", &stored)
+            .expect("resolution");
+        let result = server
+            .read(Parameters(ReadArgs {
+                sandbox: "demo".to_string(),
+                path: "file.txt".to_string(),
+                offset: None,
+                limit: None,
+                side: Some("ours".to_string()),
+            }))
+            .await
+            .expect("side read");
+        assert_eq!(result.content.len(), 2, "{result:?}");
+        let block = serde_json::to_value(&result.content[1]).expect("side-read block");
+        assert!(block.to_string().contains("resolving"), "{block}");
     }
 
     #[test]
