@@ -223,9 +223,10 @@ impl Sandboxes {
         name: &str,
         operation: &'static str,
     ) -> Result<lock::Guard, Error> {
+        let name = self.valid_name(name)?;
         lock::acquire_with_policy_for(
             &self.records_dir,
-            name,
+            &name,
             operation,
             self.lock_policy,
             self.lock_observer.clone(),
@@ -5266,6 +5267,27 @@ mod seam_tests {
             2,
             "the waiter observes active instead of repairing again"
         );
+    }
+
+    #[tokio::test]
+    async fn sandbox_name_aliases_share_the_canonical_lock() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(TestVcs::new());
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs)
+            .with_lock_policy(test_lock_policy(std::time::Duration::ZERO));
+        sandboxes.create("demo").await.expect("create");
+
+        let alias = sandboxes
+            .acquire_lock("../demo", "alias-test")
+            .await
+            .expect("the alias canonicalises before locking");
+        let error = sandboxes
+            .pause("demo")
+            .await
+            .expect_err("the canonical operation uses the same guard");
+        assert!(matches!(error, Error::Locked { .. }), "{error:?}");
+        drop(alias);
     }
 
     #[tokio::test]
