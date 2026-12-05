@@ -806,11 +806,19 @@ struct MutationResult {
     snapshot_error: Option<String>,
 }
 
+const RECORDING_ERROR_SUMMARY: &str =
+    "the snapshot could not be recorded; see the Litterbox daemon log for details";
+
+fn sanitise_recording_error(_: String) -> String {
+    RECORDING_ERROR_SUMMARY.to_string()
+}
+
 fn mutation_result(
     snapshot_error: Option<String>,
     recovery: Option<Recovery>,
     block: Option<WorkspaceBlock>,
 ) -> Result<CallToolResult, McpError> {
+    let snapshot_error = snapshot_error.map(sanitise_recording_error);
     let content = ContentBlock::json(&MutationResult { snapshot_error })
         .map_err(|error| McpError::internal_error(error.to_string(), None))?;
     let mut blocks = vec![content];
@@ -833,7 +841,7 @@ fn command_payload(
     let mut payload = serde_json::to_value(result)
         .map_err(|error| McpError::internal_error(error.to_string(), None))?;
     if let Some(error) = recording_error {
-        payload["recording_error"] = serde_json::Value::String(error);
+        payload["recording_error"] = serde_json::Value::String(sanitise_recording_error(error));
     }
     Ok(payload)
 }
@@ -2196,7 +2204,7 @@ mod tests {
         assert_eq!(failed["exit_code"], 3);
         assert_eq!(failed["stdout"], "out\n");
         assert_eq!(failed["stderr"], "err\n");
-        assert_eq!(failed["recording_error"], "disk full");
+        assert_eq!(failed["recording_error"], RECORDING_ERROR_SUMMARY);
 
         let clean = super::command_payload(&result, None).expect("payload");
         assert!(clean.get("recording_error").is_none(), "{clean}");
@@ -2241,6 +2249,25 @@ mod tests {
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert_eq!(warnings[0], "inspect");
         assert!(!payload.to_string().contains("injected enrichment failure"));
+    }
+
+    #[test]
+    fn recording_errors_redact_host_paths_and_backend_stderr() {
+        let raw = "/home/luke/.local/state/agentkit/vcs/jj/project: fatal: git update-ref failed";
+        let result = Execution {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+
+        let payload = super::command_payload(&result, Some(raw.to_string())).expect("payload");
+        assert_eq!(payload["recording_error"], RECORDING_ERROR_SUMMARY);
+        let result = super::mutation_result(Some(raw.to_string()), None, None).expect("mutation");
+        let encoded = serde_json::to_string(&result).expect("serialise");
+        assert!(encoded.contains(RECORDING_ERROR_SUMMARY), "{encoded}");
+        assert!(!encoded.contains("/home/luke"), "{encoded}");
+        assert!(!encoded.contains("fatal"), "{encoded}");
+        assert!(!encoded.contains("update-ref"), "{encoded}");
     }
 
     #[test]
