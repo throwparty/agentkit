@@ -135,18 +135,36 @@ impl<'a> Resolver<'a> {
     /// the conflicts it has to settle.
     pub(crate) async fn begin(&self) -> Result<Resolved, Error> {
         if let Some(open) = self.resolution.lock().ok().and_then(|open| open.clone()) {
-            if open.phase == ResolutionPhase::Publishing {
-                require_cas_facts(
-                    &open,
-                    &self.stored.sandbox.name,
-                    "retry conflict publication",
-                )?;
-                return self.retry_publication(open).await;
+            match open.phase {
+                ResolutionPhase::Preparing => {
+                    let branch = self.vcs.tip(&self.workspace()).map_err(contract_error)?;
+                    if branch.as_str() != open.theirs {
+                        return Err(Error::failed(
+                            "the shared branch moved during conflict preparation; abandon the \
+                             resolution before beginning again"
+                                .to_string(),
+                        ));
+                    }
+                    self.vcs
+                        .resolve_abandon(&self.workspace(), &Revision::new(open.ours.clone()))
+                        .map_err(contract_error)?;
+                    return self.prepare_publication(open).await;
+                }
+                ResolutionPhase::Publishing => {
+                    require_cas_facts(
+                        &open,
+                        &self.stored.sandbox.name,
+                        "retry conflict publication",
+                    )?;
+                    return self.retry_publication(open).await;
+                }
+                ResolutionPhase::Resolving | ResolutionPhase::Finishing => {
+                    return Err(Error::failed(format!(
+                        "a resolution is already open from {}",
+                        open.synced
+                    )));
+                }
             }
-            return Err(Error::failed(format!(
-                "a resolution is already open from {}",
-                open.synced
-            )));
         }
         let workspace = self.workspace();
         let branch = self.vcs.tip(&workspace).map_err(contract_error)?;
@@ -167,29 +185,39 @@ impl<'a> Resolver<'a> {
         self.reject_conflicted_branch(&branch)?;
         let synced = self.vcs.synced(&workspace).map_err(contract_error)?;
         let ours = self.vcs.sandbox_tip(&workspace).map_err(contract_error)?;
+        let open = StoredResolution {
+            phase: ResolutionPhase::Preparing,
+            resolved: None,
+            synced: synced.as_str().to_string(),
+            ours: ours.as_str().to_string(),
+            conflict: String::new(),
+            theirs: branch.as_str().to_string(),
+        };
+        self.record(Some(open.clone()))?;
+        self.prepare_publication(open).await
+    }
+
+    /// Build and record a conflict only after its durable parents exist.
+    async fn prepare_publication(&self, mut open: StoredResolution) -> Result<Resolved, Error> {
+        let workspace = self.workspace();
+        let synced = Revision::new(open.synced.clone());
+        let ours = Revision::new(open.ours.clone());
         let begun = self.vcs.resolve_begin(&workspace).map_err(contract_error)?;
         let conflicts = self
             .vcs
             .conflicts_with_base(&begun.revision, Some(&synced))
             .map_err(contract_error)?;
         if conflicts.is_empty() {
-            // Nothing conflicted, so there is nothing to resolve: put the
-            // workspace back the way it was rather than leaving a merge behind.
             self.vcs
                 .resolve_abandon(&workspace, &ours)
                 .map_err(contract_error)?;
+            self.record(None)?;
             return Err(Error::failed(
                 "the branches merge without a conflict; there is nothing to resolve".to_string(),
             ));
         }
-        let open = StoredResolution {
-            phase: ResolutionPhase::Publishing,
-            resolved: None,
-            synced: synced.as_str().to_string(),
-            ours: ours.as_str().to_string(),
-            conflict: begun.revision.as_str().to_string(),
-            theirs: branch.as_str().to_string(),
-        };
+        open.phase = ResolutionPhase::Publishing;
+        open.conflict = begun.revision.as_str().to_string();
         self.record(Some(open.clone()))?;
         self.complete_publication(open).await?;
         Ok(Resolved {
@@ -291,7 +319,9 @@ impl<'a> Resolver<'a> {
                 }
                 (revision, conflicts)
             }
-            ResolutionPhase::Publishing => unreachable!("publication was refused above"),
+            ResolutionPhase::Preparing | ResolutionPhase::Publishing => {
+                unreachable!("publication was refused above")
+            }
         };
 
         let theirs = Revision::new(open.theirs.clone());
@@ -368,8 +398,30 @@ impl<'a> Resolver<'a> {
     /// before the resolution began.
     pub(crate) async fn abandon(&self) -> Result<Resolved, Error> {
         let open = self.open()?;
-        require_cas_facts(&open, &self.stored.sandbox.name, "abandon the resolution")?;
         let workspace = self.workspace();
+        if open.phase == ResolutionPhase::Preparing {
+            let ours = Revision::new(open.ours.clone());
+            let saved = if self.stored.binding() == WorkspaceBinding::Copied {
+                Some(self.vcs.sandbox_tip(&workspace).map_err(contract_error)?)
+            } else {
+                None
+            };
+            let revision = self
+                .vcs
+                .resolve_abandon(&workspace, &ours)
+                .map_err(contract_error)?;
+            if let Some(saved) = saved {
+                self.publish(&saved, &revision).await?;
+            }
+            self.record(None)?;
+            return Ok(Resolved {
+                synced: Revision::new(open.synced),
+                conflicts: Vec::new(),
+                dropped_from_ours: Vec::new(),
+                dropped_from_theirs: Vec::new(),
+            });
+        }
+        require_cas_facts(&open, &self.stored.sandbox.name, "abandon the resolution")?;
         let ours = Revision::new(open.ours.clone());
         // Read the saved tip before `resolve_abandon` resets it to `ours`:
         // another snapshot may have moved it, and the deletion comparison
@@ -451,11 +503,17 @@ pub(crate) fn refuse_while_publishing(
     resolution: Option<&StoredResolution>,
     operation: &str,
 ) -> Result<(), Error> {
-    if resolution.is_some_and(|open| open.phase == ResolutionPhase::Publishing) {
+    if resolution.is_some_and(|open| {
+        matches!(
+            open.phase,
+            ResolutionPhase::Preparing | ResolutionPhase::Publishing
+        )
+    }) {
         return Err(Error::Denied {
             operation: operation.to_string(),
-            reason: "conflict publication is incomplete; retry `sandbox-reconcile begin`, or \
-                     recover with `sandbox-reconcile abandon`, delete, or explicit restore"
+            reason: "conflict preparation or publication is incomplete; retry \
+                     `sandbox-reconcile begin`, or recover with `sandbox-reconcile abandon`, \
+                     delete, or explicit restore"
                 .to_string(),
         });
     }
