@@ -27,6 +27,8 @@ pub struct StoredMerge {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResolutionPhase {
+    /// The durable parents exist, but the conflict revision is not recorded yet.
+    Preparing,
     /// The conflict revision still has to be published to the workspace.
     Publishing,
     /// The workspace holds the conflict and the agent can resolve it.
