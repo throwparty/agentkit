@@ -22,10 +22,7 @@ pub trait SandboxIo {
     ///
     /// Callers ask for this rather than prefixing `sh -c` themselves: the
     /// backend is the only thing that knows what its sandbox can run.
-    fn shell<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<String>, Error>> {
+    fn shell<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<String>, Error>> {
         Box::pin(async move {
             let _ = name;
             Ok(vec!["sh".to_string(), "-c".to_string()])
@@ -49,10 +46,7 @@ pub trait SandboxIo {
     ) -> BoxFuture<'a, Result<Performed<()>, Error>>;
 
     /// The path the sandbox sees its workspace at.
-    fn workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> BoxFuture<'a, Result<String, Error>>;
+    fn workspace<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<String, Error>>;
 }
 
 impl SandboxIo for Sandboxes {
@@ -64,10 +58,7 @@ impl SandboxIo for Sandboxes {
         Box::pin(Sandboxes::exec(self, name, command))
     }
 
-    fn shell<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<String>, Error>> {
+    fn shell<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<String>, Error>> {
         Box::pin(Sandboxes::shell(self, name))
     }
 
@@ -89,10 +80,7 @@ impl SandboxIo for Sandboxes {
         Box::pin(Sandboxes::download(self, name, source, destination))
     }
 
-    fn workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> BoxFuture<'a, Result<String, Error>> {
+    fn workspace<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<String, Error>> {
         Box::pin(Sandboxes::workspace(self, name))
     }
 }

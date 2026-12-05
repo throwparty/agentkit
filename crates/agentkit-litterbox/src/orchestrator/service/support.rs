@@ -16,7 +16,6 @@ impl Sandboxes {
     /// Build an orchestrator over an explicit record directory and backend,
     /// so its rollback and refusal paths can be tested without a repository
     /// or a daemon.
-
     pub fn for_test(
         config: Config,
         vcs: Arc<dyn Vcs>,
@@ -48,14 +47,12 @@ impl Sandboxes {
     }
 
     /// Select the source a test orchestrator serves.
-
     pub fn with_source(mut self, source: RecordedSource) -> Self {
         self.source = source;
         self
     }
 
     /// Point a composed backend at isolated records and test compute.
-
     pub fn with_test_context(mut self, records_dir: PathBuf, fixed: Selected) -> Self {
         self.records_dir = records_dir;
         self.fixed = Some(fixed);
@@ -63,21 +60,18 @@ impl Sandboxes {
     }
 
     /// Set or clear the configured binding, for tests about the refusal paths.
-
     pub fn with_binding(mut self, binding: Option<WorkspaceBinding>) -> Self {
         self.binding = binding;
         self
     }
 
     /// Inject lock timing for deterministic contention tests.
-
     pub(crate) fn with_lock_policy(mut self, policy: lock::Policy) -> Self {
         self.lock_policy = policy;
         self
     }
 
     /// Observe lock events without installing global tracing state.
-
     pub(crate) fn with_lock_observer(mut self, observer: lock::Observer) -> Self {
         self.lock_observer = Some(observer);
         self

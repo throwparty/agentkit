@@ -86,14 +86,14 @@ impl Sandboxes {
             provision,
             forward_bind: self.config.forwarding.bind.clone(),
             ports: self
-        .config
-        .ports
-        .iter()
-        .map(|port| RequestedPort {
-            name: port.name.clone(),
-            target: port.target,
-        })
-        .collect(),
+                .config
+                .ports
+                .iter()
+                .map(|port| RequestedPort {
+                    name: port.name.clone(),
+                    target: port.target,
+                })
+                .collect(),
             mode: CreateMode::Fresh,
         };
 
@@ -221,5 +221,4 @@ impl Sandboxes {
         );
         Ok(provision)
     }
-
 }
