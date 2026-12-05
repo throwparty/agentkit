@@ -1630,6 +1630,45 @@ mod tests {
         super::ops::commit_id(&runner(), root, "@").expect("commit id")
     }
 
+    struct ForbiddenRunner {
+        inner: SystemRunner,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl ForbiddenRunner {
+        fn new(calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Self {
+            Self {
+                inner: runner(),
+                calls,
+            }
+        }
+    }
+
+    impl crate::process::CommandRunner for ForbiddenRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            env: Option<&std::collections::BTreeMap<String, String>>,
+            cwd: Option<&Path>,
+        ) -> Result<crate::process::CommandOutput, String> {
+            let command = format!("{program} {}", args.join(" "));
+            if program == "jj"
+                && (matches!(
+                    args.first().map(String::as_str),
+                    Some("undo" | "revert" | "abandon")
+                ) || matches!(
+                    args.get(0..2),
+                    Some([operation, command]) if operation == "op" && command == "restore"
+                ))
+            {
+                return Err(format!("repository-wide command is forbidden: {command}"));
+            }
+            self.calls.lock().expect("command log").push(command);
+            crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
+        }
+    }
+
     struct FailingRunner {
         inner: SystemRunner,
         program: String,
@@ -2194,6 +2233,86 @@ mod tests {
             reopened.tip(&workspace).expect("shared"),
             Revision::new(candidate)
         );
+    }
+
+    #[test]
+    fn restore_leaves_the_other_sandbox_untouched() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf())
+            .expect("backend")
+            .with_runner(std::sync::Arc::new(ForbiddenRunner::new(calls.clone())));
+        let demo = vcs.prepare("demo").expect("demo").workspace;
+        let other = vcs.prepare("other").expect("other").workspace;
+
+        let demo_path = vcs.workspace("demo");
+        jj(&demo_path, &["describe", "-m", "target"]);
+        std::fs::write(demo_path.join("file.txt"), "target\n").expect("target content");
+        let target = super::ops::commit_id(&runner(), &demo_path, "@").expect("target");
+        jj(&demo_path, &["new", "-m", "current"]);
+        std::fs::write(demo_path.join("file.txt"), "current\n").expect("current content");
+        let current = super::ops::commit_id(&runner(), &demo_path, "@").expect("current");
+        vcs.set_tip(&demo, &Revision::new(current.clone()))
+            .expect("demo tip");
+        vcs.set_sandbox_tip(&demo, &Revision::new(current))
+            .expect("demo saved");
+
+        let other_path = vcs.workspace("other");
+        std::fs::write(other_path.join("other.txt"), "other\n").expect("other content");
+        jj(&other_path, &["describe", "-m", "other"]);
+        let other_commit = super::ops::commit_id(&runner(), &other_path, "@").expect("other");
+        vcs.set_tip(&other, &Revision::new(other_commit.clone()))
+            .expect("other tip");
+        vcs.set_sandbox_tip(&other, &Revision::new(other_commit))
+            .expect("other saved");
+        let before = (
+            vcs.tip(&other).expect("other shared"),
+            vcs.sandbox_tip(&other).expect("other sandbox"),
+            vcs.synced(&other).expect("other synced"),
+            super::ops::commit_id(&runner(), &other_path, "@").expect("other working"),
+        );
+        let other_operation = operation_id(&root);
+        calls.lock().expect("command log").clear();
+
+        vcs.restore(&demo, &Revision::new(target))
+            .expect("restore only demo");
+
+        let after = (
+            vcs.tip(&other).expect("other shared"),
+            vcs.sandbox_tip(&other).expect("other sandbox"),
+            vcs.synced(&other).expect("other synced"),
+            super::ops::commit_id(&runner(), &other_path, "@").expect("other working"),
+        );
+        assert_eq!(after, before);
+        assert_eq!(
+            std::fs::read_to_string(other_path.join("other.txt")).expect("other bytes"),
+            "other\n"
+        );
+        let operations = super::ops::jj(
+            &runner(),
+            &root,
+            &["op", "log", "--no-graph", "-T", "self.id() ++ \"\\n\""],
+        )
+        .expect("operation log");
+        let other_operation = other_operation
+            .split_whitespace()
+            .last()
+            .expect("operation id");
+        assert!(
+            operations
+                .lines()
+                .filter_map(|line| line.split_whitespace().last())
+                .any(|operation| operation == other_operation),
+            "the prior operation remains in the log"
+        );
+        assert!(!calls.lock().expect("command log").is_empty());
     }
 
     #[test]
