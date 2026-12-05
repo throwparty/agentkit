@@ -1305,7 +1305,7 @@ fn the_previous_saved_ref_layout_migrates_to_workspaces() {
 
 #[test]
 fn raw_paths_preserve_exotic_bytes() {
-    let paths = super::raw_paths(b"a\tb.txt\0c\n.txt\0");
+    let paths = super::tree::raw_paths(b"a\tb.txt\0c\n.txt\0");
     assert_eq!(paths.len(), 2);
     assert_eq!(paths[0], Path::new("a\tb.txt"));
     assert_eq!(paths[1], Path::new("c\n.txt"));
@@ -1362,7 +1362,7 @@ fn copying_replaces_destination_symlinks_without_following_them() {
         .expect("file link");
     std::os::unix::fs::symlink(outside.path(), to.path().join("sub")).expect("dir link");
 
-    super::copy_tree(from.path(), to.path()).expect("copy");
+    super::tree::copy_tree(from.path(), to.path()).expect("copy");
 
     assert_eq!(
         std::fs::read_to_string(outside.path().join("host.txt")).expect("host"),
