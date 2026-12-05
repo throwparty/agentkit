@@ -1204,6 +1204,11 @@ mod tests {
         std::fs::write(incoming.join("directory/child.txt"), "child").expect("child");
         let outside = tempfile::NamedTempFile::new().expect("outside");
         std::fs::write(outside.path(), "outside").expect("outside content");
+        let outside_dir = tempfile::TempDir::new().expect("outside directory");
+        std::fs::write(outside_dir.path().join("victim"), "outside victim")
+            .expect("outside victim");
+        std::os::unix::fs::symlink(outside_dir.path(), root.join("linked"))
+            .expect("linked directory");
         std::os::unix::fs::symlink(outside.path(), root.join("link-to-file")).expect("old link");
         std::os::unix::fs::symlink("old-target", root.join("retarget-link"))
             .expect("retarget link");
@@ -1219,7 +1224,14 @@ mod tests {
         assert_eq!(symlinks.len(), 2);
         assert!(!incoming.join("file-to-link").exists());
         let entries = tree_entries(&incoming).expect("entries");
-        let steps = replacement_steps(&[PathBuf::from("obsolete.txt")], &entries, &symlinks);
+        let steps = replacement_steps(
+            &[
+                PathBuf::from("obsolete.txt"),
+                PathBuf::from("linked/victim"),
+            ],
+            &entries,
+            &symlinks,
+        );
         let command = replacement_command(
             &["sh".to_string(), "-c".to_string()],
             root.to_str().expect("root utf8"),
@@ -1256,6 +1268,15 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(outside.path()).expect("outside unchanged"),
             "outside"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside_dir.path().join("victim"))
+                .expect("no deletion through the linked directory"),
+            "outside victim"
+        );
+        assert!(
+            !root.join("linked").exists(),
+            "the link is removed instead of being traversed"
         );
         assert_eq!(
             std::fs::read_to_string(root.join("directory/child.txt")).expect("directory child"),
