@@ -7,6 +7,7 @@ use crate::sandbox::contract::{Error, Execution, Inspection};
 use super::{PausedPolicy, Sandboxes};
 
 impl Sandboxes {
+    /// Run a command in a sandbox.
     pub async fn exec(
         &self,
         name: &str,
