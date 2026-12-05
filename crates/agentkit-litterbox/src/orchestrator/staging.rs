@@ -166,7 +166,13 @@ impl Sandboxes {
 }
 
 fn remove_path(path: &Path) -> Result<(), SandboxError> {
-    let metadata = std::fs::symlink_metadata(path).map_err(SandboxError::Io)?;
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        // A staged workspace dropping between the sweep's observation and its
+        // removal is the outcome the sweep wanted.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(SandboxError::Io(error)),
+    };
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
         std::fs::remove_dir_all(path).map_err(SandboxError::Io)
     } else {
@@ -259,5 +265,11 @@ mod tests {
         let staged = sandboxes.staging_dir("create-").expect("allocation");
         assert!(!root.join("repair-dead").exists());
         assert!(staged.path().exists());
+    }
+
+    #[test]
+    fn a_vanished_staging_path_is_already_swept() {
+        let root = TempDir::new().expect("tempdir");
+        super::remove_path(&root.path().join("gone")).expect("a missing path is swept");
     }
 }
