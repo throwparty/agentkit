@@ -74,7 +74,7 @@ fn open_selected(
     let mode = recorded.as_ref().and_then(git_mode);
 
     match tool {
-        VcsTool::Jj => open_jj(config, &project_slug),
+        VcsTool::Jj => open_jj(config, &project_slug, store),
         VcsTool::Git => open_git_project(config, &project_slug, mode, store),
     }
 }
@@ -185,7 +185,31 @@ fn open_git_project(
 }
 
 /// Build the orchestrator over the jj backend.
-fn open_jj(config: Config, project_slug: &str) -> Result<Sandboxes, SandboxError> {
+fn open_jj(
+    config: Config,
+    project_slug: &str,
+    store: StorePolicy,
+) -> Result<Sandboxes, SandboxError> {
+    open_jj_at(
+        config,
+        project_slug,
+        &crate::vcs::jj::store_path(project_slug),
+        store,
+    )
+}
+
+fn open_jj_at(
+    config: Config,
+    project_slug: &str,
+    root: &Path,
+    store: StorePolicy,
+) -> Result<Sandboxes, SandboxError> {
+    if store == StorePolicy::ExistingOnly && !root.join(".jj").is_dir() {
+        return Err(SandboxError::Config(format!(
+            "this project has no sandbox store at '{}' yet; create a sandbox first",
+            root.display()
+        )));
+    }
     let section = config
         .vcs_settings
         .get("jj")
@@ -560,6 +584,27 @@ mod tests {
             "{error}"
         );
         assert!(!store.exists(), "opening must not create the store");
+    }
+
+    #[test]
+    fn open_existing_refuses_a_missing_jj_store_without_creating_it() {
+        let root = TempDir::new().expect("missing store");
+        let config = Config {
+            vcs_tool: Some("jj".to_string()),
+            ..Config::default()
+        };
+
+        let error = match super::open_jj_at(
+            config,
+            "unused",
+            root.path(),
+            super::StorePolicy::ExistingOnly,
+        ) {
+            Ok(_) => panic!("a missing jj store must be refused"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("create a sandbox first"));
+        assert!(!root.path().join(".jj").exists());
     }
 
     #[test]
