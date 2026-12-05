@@ -140,11 +140,19 @@ impl<'a> Restorer<'a> {
             }
         };
 
+        // A journal at the refs phase has already decided the workspace and
+        // resolution outcome. Whatever it left behind is the restore's own
+        // state, not new work that should block the retry.
+        let resuming = self
+            .stored
+            .restore
+            .as_ref()
+            .is_some_and(|pending| pending.phase == RestorePhase::Refs);
         let mut hints = Vec::new();
-        if loses_work && !flags.discard_work {
+        if loses_work && !flags.discard_work && !resuming {
             hints.push("--discard-work");
         }
-        if self.stored.resolution.is_some() && !flags.discard_resolution {
+        if self.stored.resolution.is_some() && !flags.discard_resolution && !resuming {
             hints.push("--discard-resolution");
         }
         if !hints.is_empty() {

@@ -569,6 +569,7 @@ async fn restoring_a_paused_copied_sandbox_defers_its_workspace() {
             .with_tip("branch")
             .with_synced("branch")
             .with_sandbox_tip("branch")
+            .with_observed_tree("dirty-tree")
             .with_history(vec![
                 HistoryStep {
                     revision: Revision::new("branch"),
@@ -616,6 +617,17 @@ async fn restoring_a_paused_copied_sandbox_defers_its_workspace() {
     assert!(
         pending.restore.is_some(),
         "a deferred restore keeps its journal so a retry applies it"
+    );
+
+    sandboxes.resume("demo").await.expect("resume");
+    let retried = sandboxes
+        .restore("demo", "2", RestoreFlags::default())
+        .await
+        .expect("the retry applies the deferred workspace");
+    assert_eq!(retried.workspace, WorkspaceOutcome::Replaced);
+    assert!(
+        current_record(records.path(), "demo").restore.is_none(),
+        "an applied restore clears its journal"
     );
 }
 
