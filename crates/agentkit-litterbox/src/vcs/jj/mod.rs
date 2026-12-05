@@ -106,6 +106,29 @@ impl JjVcs {
                 "refs/heads/litterbox/",
             ],
         )?;
+        let observed = ops::jj(
+            self.runner(),
+            &self.root,
+            &[
+                "log",
+                "--no-graph",
+                "-r",
+                "bookmarks()",
+                "-T",
+                "bookmarks ++ \"\\t\" ++ commit_id ++ \"\\n\"",
+            ],
+        )?;
+        let mut bookmarks: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for line in observed.lines().filter(|line| !line.trim().is_empty()) {
+            let (names, revision) = line.split_once('\t').ok_or_else(|| Error::Backend {
+                operation: "reconcile jj bookmarks".to_string(),
+                message: format!("malformed jj bookmark row '{line}'"),
+            })?;
+            for branch in names.split_whitespace() {
+                bookmarks.entry(branch).or_default().push(revision);
+            }
+        }
+
         for line in refs.lines().filter(|line| !line.trim().is_empty()) {
             let (reference, expected) = line.split_once(' ').ok_or_else(|| Error::Backend {
                 operation: "reconcile jj bookmarks".to_string(),
@@ -117,30 +140,7 @@ impl JjVcs {
                     operation: "reconcile jj bookmarks".to_string(),
                     message: format!("unexpected shared ref '{reference}'"),
                 })?;
-            let revset = format!("bookmarks({branch})");
-            let observed = ops::jj(
-                self.runner(),
-                &self.root,
-                &[
-                    "log",
-                    "--no-graph",
-                    "-r",
-                    &revset,
-                    "-T",
-                    "commit_id ++ \"\\n\"",
-                ],
-            )
-            .map_err(|error| Error::Backend {
-                operation: "reconcile jj bookmarks".to_string(),
-                message: format!(
-                    "Git ref {reference} names {expected}, but jj cannot resolve {branch}: {error}"
-                ),
-            })?;
-            let revisions: Vec<&str> = observed
-                .lines()
-                .map(str::trim)
-                .filter(|revision| !revision.is_empty())
-                .collect();
+            let revisions = bookmarks.get(branch).cloned().unwrap_or_default();
             if revisions != [expected] {
                 return Err(Error::Backend {
                     operation: "reconcile jj bookmarks".to_string(),
@@ -1666,6 +1666,60 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy, Debug)]
+    enum BookmarkView {
+        Control,
+        Missing,
+        Multiple,
+        Failure,
+    }
+
+    struct BookmarkViewRunner {
+        inner: SystemRunner,
+        branch: String,
+        view: BookmarkView,
+    }
+
+    impl crate::process::CommandRunner for BookmarkViewRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            env: Option<&std::collections::BTreeMap<String, String>>,
+            cwd: Option<&Path>,
+        ) -> Result<crate::process::CommandOutput, String> {
+            if program == "jj" && args.get(3).is_some_and(|arg| arg == "bookmarks()") {
+                if matches!(self.view, BookmarkView::Failure) {
+                    return Err("injected bookmark query failure".to_string());
+                }
+                let mut output =
+                    crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)?;
+                let owns = |line: &str| {
+                    line.split('\t').next().is_some_and(|names| {
+                        names.split_whitespace().any(|name| name == self.branch)
+                    })
+                };
+                let rows: Vec<String> = output
+                    .stdout_text()
+                    .lines()
+                    .filter(|line| !matches!(self.view, BookmarkView::Missing) || !owns(line))
+                    .map(str::to_string)
+                    .collect();
+                let mut text = rows.join("\n");
+                if matches!(self.view, BookmarkView::Multiple) {
+                    for row in output.stdout_text().lines().filter(|line| owns(line)) {
+                        text.push('\n');
+                        text.push_str(row);
+                    }
+                }
+                text.push('\n');
+                output.stdout = text.into_bytes();
+                return Ok(output);
+            }
+            crate::process::CommandRunner::run(&self.inner, program, args, env, cwd)
+        }
+    }
+
     struct FailingRunner {
         inner: SystemRunner,
         program: String,
@@ -2075,6 +2129,51 @@ mod tests {
             std::fs::read_to_string(pending).expect("pending"),
             "pending"
         );
+    }
+
+    #[test]
+    fn bookmark_desync_refuses_before_compare_and_swap() {
+        for view in [
+            BookmarkView::Control,
+            BookmarkView::Missing,
+            BookmarkView::Multiple,
+            BookmarkView::Failure,
+        ] {
+            let host = repository();
+            let data = TempDir::new().expect("data");
+            let root = data.path().join("clone");
+            let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+            let workspace = vcs.prepare("demo").expect("prepare").workspace;
+            let expected = vcs.tip(&workspace).expect("expected");
+            let candidate = root_commit(&root, expected.as_str(), "candidate");
+            assert_eq!(
+                vcs.tip(&workspace).expect("fixture ref"),
+                expected,
+                "building a candidate does not move the shared ref"
+            );
+            let branch = workspace.branch().as_str().to_string();
+            let vcs = vcs.with_runner(std::sync::Arc::new(BookmarkViewRunner {
+                inner: runner(),
+                branch,
+                view,
+            }));
+
+            let result = vcs.advance(&workspace, &Revision::new(candidate.clone()), &expected);
+            if matches!(view, BookmarkView::Control) {
+                result.expect("a consistent view publishes");
+                assert_eq!(
+                    vcs.tip(&workspace).expect("published"),
+                    Revision::new(candidate)
+                );
+            } else {
+                result.expect_err("a desynchronised view fails closed");
+                assert_eq!(
+                    vcs.tip(&workspace).expect("unchanged Git ref"),
+                    expected,
+                    "the failed check happens before CAS: {view:?}"
+                );
+            }
+        }
     }
 
     #[test]
