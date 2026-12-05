@@ -1188,6 +1188,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn replacement_handles_file_symlink_and_directory_type_changes() {
+        use std::os::unix::fs::PermissionsExt;
+
         let temp = tempfile::TempDir::new().expect("workspace");
         let root = temp.path();
         let incoming = root.join(".litterbox-incoming-test");
@@ -1210,6 +1212,9 @@ mod tests {
         std::os::unix::fs::symlink("new-target", incoming.join("retarget-link"))
             .expect("staged retarget");
 
+        let mut root_mode = std::fs::metadata(root).expect("root").permissions();
+        root_mode.set_mode(0o750);
+        std::fs::set_permissions(root, root_mode).expect("root mode");
         let symlinks = take_symlinks(&incoming).expect("take links");
         assert_eq!(symlinks.len(), 2);
         assert!(!incoming.join("file-to-link").exists());
@@ -1255,6 +1260,11 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("directory/child.txt")).expect("directory child"),
             "child"
+        );
+        assert_eq!(
+            std::fs::metadata(root).expect("root").permissions().mode() & 0o777,
+            0o750,
+            "the workspace root keeps its own mode"
         );
         assert!(!incoming.exists());
     }

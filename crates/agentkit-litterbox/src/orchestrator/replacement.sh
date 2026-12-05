@@ -51,7 +51,13 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-cp -a -- "$incoming/." "$root/"
+# Copy the staging directory's entries, not `incoming/.`: copying the
+# directory itself would apply its mode and owner to the workspace root.
+for entry in "$incoming"/* "$incoming"/.[!.]* "$incoming"/..?*; do
+    if [ -e "$entry" ] || [ -L "$entry" ]; then
+        cp -a -- "$entry" "$root/"
+    fi
+done
 
 # An earlier attempt may have left its staging directory behind.
 for stale in .litterbox-incoming-*; do
