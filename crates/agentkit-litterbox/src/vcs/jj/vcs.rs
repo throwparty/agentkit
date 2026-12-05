@@ -15,7 +15,7 @@ use crate::vcs::{
 use super::backend::JjVcs;
 use super::conflicts::merge_conflicts;
 use super::refs::{branch_name, sandbox_of, synced_ref};
-use super::tree::{SelectAll, copy_tree, path_has, raw_paths, tree_from_dir, tree_from_dir_seeded};
+use super::tree::{SelectAll, copy_tree, path_has, raw_paths, tree_from_dir_seeded};
 use super::workspaces::staging_name;
 use super::{clone, history, ops, restore};
 
@@ -468,21 +468,18 @@ impl Vcs for JjVcs {
     }
 
     fn observe(&self, workspace: &Workspace, staging: &Path) -> Result<TreeId, Error> {
-        let target = self.workspace(sandbox_of(workspace));
-        if staging == target {
-            // Bound: read the host directory through a temporary Git index.
-            // Running any jj command here would snapshot pending edits into
-            // `@`, so a restore would then classify the workspace as clean and
-            // discard them without `--discard-work`. Seed the index from the
-            // saved tree so tracked-but-ignored files remain included.
-            let seed = self
-                .read_sandbox(sandbox_of(workspace))
-                .ok()
-                .map(|revision| ops::tree_id(self.runner(), &self.root, revision.as_str()))
-                .transpose()?;
-            return tree_from_dir_seeded(self.runner(), &self.root, &target, seed.as_deref());
-        }
-        tree_from_dir(self.runner(), &self.root, staging)
+        // Read the staging directory through a temporary Git index. Running a
+        // jj command here would snapshot pending edits into `@`, so a restore
+        // would classify the workspace as clean and discard them without
+        // `--discard-work`. Seed the index from the saved tree, whichever way
+        // the workspace is bound: jj keeps tracked files that `.gitignore` now
+        // matches, and an empty index would report that content as new.
+        let seed = self
+            .read_sandbox(sandbox_of(workspace))
+            .ok()
+            .map(|revision| ops::tree_id(self.runner(), &self.root, revision.as_str()))
+            .transpose()?;
+        tree_from_dir_seeded(self.runner(), &self.root, staging, seed.as_deref())
     }
 
     fn is_ancestor(&self, ancestor: &Revision, descendant: &Revision) -> Result<bool, Error> {
