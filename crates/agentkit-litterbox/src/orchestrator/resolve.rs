@@ -40,8 +40,9 @@ pub(crate) struct Resolver<'a> {
     selected: &'a Selected,
     records_dir: &'a Path,
     resolution: std::sync::Mutex<Option<StoredResolution>>,
+    /// Where the record is persisted. Tests swap in a fault injector.
     #[cfg(test)]
-    record_writer: Option<&'a RecordWriter<'a>>,
+    record_writer: &'a RecordWriter<'a>,
 }
 
 impl<'a> Resolver<'a> {
@@ -59,14 +60,14 @@ impl<'a> Resolver<'a> {
             records_dir,
             resolution: std::sync::Mutex::new(stored.resolution.clone()),
             #[cfg(test)]
-            record_writer: None,
+            record_writer: &metadata_store::store_sandbox_at,
         }
     }
 
     /// Inject the per-instance record writer used by failure-resumption tests.
     #[cfg(test)]
     pub(crate) fn with_record_writer(mut self, writer: &'a RecordWriter<'a>) -> Self {
-        self.record_writer = Some(writer);
+        self.record_writer = writer;
         self
     }
 
@@ -90,11 +91,7 @@ impl<'a> Resolver<'a> {
         let mut updated = self.stored.clone();
         updated.resolution = resolution.clone();
         #[cfg(test)]
-        if let Some(writer) = self.record_writer {
-            writer(self.records_dir, &updated.sandbox.name, &updated)?;
-        } else {
-            metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)?;
-        }
+        (self.record_writer)(self.records_dir, &updated.sandbox.name, &updated)?;
         #[cfg(not(test))]
         metadata_store::store_sandbox_at(self.records_dir, &updated.sandbox.name, &updated)?;
         *self
