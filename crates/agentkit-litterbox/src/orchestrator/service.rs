@@ -1951,6 +1951,7 @@ impl Sandboxes {
 
     /// Stage the host merge in a linked worktree.
     pub async fn stage(&self, name: &str) -> Result<Staged, Error> {
+        let _lock = self.acquire_lock(name, "stage").await?;
         let stored = self.stored(name)?;
         let workspace = VcsWorkspace::from_branch(&stored.branch_name);
         self.vcs.stage(&workspace).map_err(contract_error)
@@ -1958,6 +1959,7 @@ impl Sandboxes {
 
     /// Finish a staged merge.
     pub async fn finish(&self, name: &str) -> Result<StagedMerge, Error> {
+        let _lock = self.acquire_lock(name, "finish-stage").await?;
         let stored = self.stored(name)?;
         let workspace = VcsWorkspace::from_branch(&stored.branch_name);
         match self.vcs.finish(&workspace).map_err(contract_error)? {
@@ -1970,6 +1972,7 @@ impl Sandboxes {
 
     /// Discard a staging worktree, leaving the branch untouched.
     pub async fn abort_stage(&self, name: &str) -> Result<(), Error> {
+        let _lock = self.acquire_lock(name, "abort-stage").await?;
         let stored = self.stored(name)?;
         let workspace = VcsWorkspace::from_branch(&stored.branch_name);
         self.vcs.discard_stage(&workspace).map_err(contract_error)
@@ -5288,6 +5291,33 @@ mod seam_tests {
             .expect_err("the canonical operation uses the same guard");
         assert!(matches!(error, Error::Locked { .. }), "{error:?}");
         drop(alias);
+    }
+
+    #[tokio::test]
+    async fn staging_mutations_share_the_sandbox_guard() {
+        let records = TempDir::new().expect("records");
+        let calls = crate::testing::CallLog::default();
+        let backend = Arc::new(TestBackend::new().with_call_log(calls.clone()));
+        let vcs = Arc::new(TestVcs::new().with_call_log(calls.clone()));
+        let sandboxes = orchestrator_vcs(records.path(), backend, vcs)
+            .with_lock_policy(test_lock_policy(std::time::Duration::ZERO));
+        sandboxes.create("demo").await.expect("create");
+        calls.clear();
+        let guard = crate::orchestrator::lock::acquire(records.path(), "demo")
+            .await
+            .expect("held guard");
+
+        let staged = sandboxes.stage("demo").await.expect_err("stage locks");
+        assert!(matches!(staged, Error::Locked { .. }), "{staged:?}");
+        let finished = sandboxes.finish("demo").await.expect_err("finish locks");
+        assert!(matches!(finished, Error::Locked { .. }), "{finished:?}");
+        let aborted = sandboxes
+            .abort_stage("demo")
+            .await
+            .expect_err("abort locks");
+        assert!(matches!(aborted, Error::Locked { .. }), "{aborted:?}");
+        assert!(calls.entries().is_empty(), "no staging mutation ran");
+        drop(guard);
     }
 
     #[tokio::test]
