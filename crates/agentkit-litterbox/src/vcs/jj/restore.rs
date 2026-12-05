@@ -46,8 +46,9 @@ pub(super) fn restore(
         // The trees match, but the bound working copy can still carry pending
         // edits. Reset it to the requested tree so `--discard-work` really
         // discards them.
-        vcs.set_sandbox_tip(workspace, &tip)?;
-        vcs.set_synced(workspace, &tip)?;
+        vcs.write_sandbox(sandbox, tip.as_str())?;
+        ops::jj_ok(vcs.runner(), &path, &["new", tip.as_str()])?;
+        vcs.write_synced(sandbox, tip.as_str())?;
         return Ok(Restored {
             revision: tip,
             created: false,
