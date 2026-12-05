@@ -176,6 +176,7 @@ async fn copied_publication_is_recorded_before_upload_and_made_resolving_after_i
     assert_eq!(
         relevant,
         vec![
+            "record:Some(Preparing)",
             "resolve-begin:resolution-revision",
             "record:Some(Publishing)",
             "materialise:resolution-revision",
@@ -191,6 +192,94 @@ async fn copied_publication_is_recorded_before_upload_and_made_resolving_after_i
     assert_eq!(
         reloaded.resolution.expect("open").phase,
         ResolutionPhase::Resolving
+    );
+}
+
+#[tokio::test]
+async fn preparing_is_durable_before_the_first_backend_mutation() {
+    let dir = TempDir::new().expect("tempdir");
+    let stored = stored();
+    let selected = selected();
+    let test = Arc::new(
+        TestVcs::new()
+            .with_tip("branch-tip")
+            .with_sandbox_tip("sandbox-tip")
+            .with_synced("synced-revision")
+            .with_conflicts_for("resolution-revision", &["file.txt"]),
+    );
+    let vcs: Arc<dyn Vcs> = test.clone();
+    let records = TestRecords::new(CallLog::default());
+    records.fail_phase(Some(ResolutionPhase::Preparing), FaultPoint::Before);
+    let writer = |dir: &Path, name: &str, stored: &StoredSandbox| records.store(dir, name, stored);
+
+    Resolver::new(&vcs, &stored, &selected, dir.path())
+        .with_record_writer(&writer)
+        .begin()
+        .await
+        .expect_err("the preparing journal fails");
+    assert!(
+        test.calls()
+            .entries()
+            .iter()
+            .all(|call| !call.starts_with("resolve-begin:")),
+        "no backend conflict exists without its durable parents"
+    );
+}
+
+#[tokio::test]
+async fn a_publishing_record_failure_retries_from_preparing() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut stored = stored();
+    stored.binding = Some(WorkspaceBinding::Copied);
+    let backend = Arc::new(TestBackend::new());
+    let selected = selected_with(&backend);
+    let test = Arc::new(
+        TestVcs::new()
+            .with_tip("branch-tip")
+            .with_sandbox_tip("sandbox-tip")
+            .with_synced("synced-revision")
+            .with_conflicts_for("resolution-revision", &["file.txt"]),
+    );
+    let vcs: Arc<dyn Vcs> = test.clone();
+    let records = TestRecords::new(CallLog::default());
+    records.fail_phase(Some(ResolutionPhase::Publishing), FaultPoint::Before);
+    let writer = |dir: &Path, name: &str, stored: &StoredSandbox| records.store(dir, name, stored);
+
+    Resolver::new(&vcs, &stored, &selected, dir.path())
+        .with_record_writer(&writer)
+        .begin()
+        .await
+        .expect_err("the publishing journal fails");
+    let reloaded = current(
+        metadata_store::load_sandbox_at(dir.path(), "demo")
+            .expect("load")
+            .expect("present"),
+    );
+    let preparing = reloaded.resolution.as_ref().expect("Preparing");
+    assert_eq!(preparing.phase, ResolutionPhase::Preparing);
+    assert!(preparing.conflict.is_empty());
+
+    Resolver::new(&vcs, &reloaded, &selected, dir.path())
+        .with_record_writer(&writer)
+        .begin()
+        .await
+        .expect("retry rebuilds and records the conflict");
+    let calls = test.calls().entries();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("resolve-abandon:"))
+            .count(),
+        1,
+        "the retry removes any partial merge first"
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("resolve-begin:"))
+            .count(),
+        2,
+        "the retry rebuilds from the recorded parents"
     );
 }
 
@@ -427,8 +516,8 @@ async fn begin_without_a_conflict_reports_the_state() {
     assert!(
         metadata_store::load_sandbox_at(dir.path(), "demo")
             .expect("load")
-            .is_none(),
-        "a failed begin writes no record"
+            .is_none_or(|loaded| current(loaded).resolution.is_none()),
+        "a failed begin leaves no open resolution"
     );
 }
 
@@ -464,8 +553,8 @@ async fn copied_begin_without_a_conflict_does_not_rewrite_the_workspace() {
     assert!(
         metadata_store::load_sandbox_at(dir.path(), "demo")
             .expect("load")
-            .is_none(),
-        "no resolution record is written"
+            .is_none_or(|loaded| current(loaded).resolution.is_none()),
+        "no open resolution remains"
     );
 }
 
