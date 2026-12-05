@@ -5,6 +5,7 @@
 //! branch exists.
 
 pub mod bulk;
+pub(crate) mod error;
 pub mod history;
 pub mod lock;
 pub mod machine;

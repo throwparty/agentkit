@@ -2,9 +2,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::metadata_store::{self, RestorePhase, StoredRestore, StoredSandbox};
+use crate::orchestrator::error::contract_error;
 use crate::orchestrator::history::{RestoreFlags, WorkspaceOutcome};
 use crate::orchestrator::reconcile::Reconciler;
-use crate::orchestrator::service::contract_error;
 use crate::orchestrator::source::{Merge, Workspace as WorkspaceAxis};
 use crate::sandbox::contract::{Error, SandboxStatus, WorkspaceBinding};
 use crate::sandbox::selected::Selected;

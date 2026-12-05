@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 use crate::metadata_store::{self, StoredMerge, StoredSandbox};
+use crate::orchestrator::error::contract_error;
 use crate::orchestrator::outcome::{
     ConflictView, ResolutionView, SourceStatus, SourceStatusKind, WorkspaceBlock,
 };
 use crate::orchestrator::restore::pending_restore_error;
-use crate::orchestrator::service::contract_error;
 use crate::orchestrator::source::{self, Action, Merge, SourceState, Step};
 use crate::sandbox::contract::{Error, SnapshotSelector, WorkspaceBinding};
 use crate::sandbox::selected::Selected;
