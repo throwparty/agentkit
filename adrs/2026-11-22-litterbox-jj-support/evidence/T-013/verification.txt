@@ -1,49 +1,49 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.26s
+   Compiling agentkit-litterbox v0.1.0 (/home/lukecarrier/.local/share/opencode/worktree/e7245e/jj-history-sync-feedback/crates/agentkit-litterbox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.87s
      Running unittests src/lib.rs (target/debug/deps/agentkit_litterbox-0b44f0045d3a438c)
 
-running 824 tests
-test backends::bubblewrap::backend::tests::a_command_step_carries_no_host_contribution ... ok
-test backends::bubblewrap::backend::tests::a_denied_port_names_the_setting_that_would_allow_it ... ok
-test backends::bubblewrap::backend::tests::a_contributed_mount_is_requested_as_contributed ... ok
-test backends::bubblewrap::backend::tests::a_host_sandbox_requests_the_resolver_and_certificate_paths ... ok
+running 849 tests
 test backends::bubblewrap::backend::tests::a_real_denied_sandbox_isolates_the_network ... ignored, starts a real sandbox; run where bubblewrap is on PATH
 test backends::bubblewrap::backend::tests::a_real_host_sandbox_shares_the_network ... ignored, starts a real sandbox; run where bubblewrap is on PATH
-test backends::bubblewrap::backend::tests::a_host_port_becomes_a_forward_with_the_same_host_port ... ok
 test backends::bubblewrap::backend::tests::a_real_sandbox_confines_writes ... ignored, starts a real sandbox; run where bubblewrap is on PATH
 test backends::bubblewrap::backend::tests::a_real_sandbox_runs_a_command ... ignored, starts a real sandbox; run where bubblewrap is on PATH
 test backends::bubblewrap::backend::tests::a_declared_port_is_refused ... ok
-test backends::bubblewrap::backend::tests::a_rebuilt_copied_workspace_runs_the_setup_steps ... ok
-test backends::bubblewrap::backend::tests::a_copied_create_masks_nothing ... ok
-test backends::bubblewrap::backend::tests::a_missing_mechanism_is_unavailable ... ok
-test backends::bubblewrap::backend::tests::a_port_name_that_cannot_be_an_environment_variable_is_refused ... ok
-test backends::bubblewrap::backend::tests::a_sandbox_with_no_steps_requests_only_the_holder_command ... ok
-test backends::bubblewrap::backend::tests::a_masked_path_that_is_neither_a_file_nor_a_directory_is_refused ... ok
-test backends::bubblewrap::backend::tests::both_contribution_sorts_are_available ... ok
+test backends::bubblewrap::backend::tests::a_denied_port_names_the_setting_that_would_allow_it ... ok
 test backends::bubblewrap::backend::tests::a_bound_create_masks_a_directory_a_file_and_an_absent_path ... ok
-test backends::bubblewrap::backend::tests::an_unreadable_record_reports_compute_it_could_not_stop ... ok
+test backends::bubblewrap::backend::tests::a_host_port_becomes_a_forward_with_the_same_host_port ... ok
+test backends::bubblewrap::backend::tests::a_host_sandbox_requests_the_resolver_and_certificate_paths ... ok
+test backends::bubblewrap::backend::tests::a_masked_path_that_is_neither_a_file_nor_a_directory_is_refused ... ok
+test backends::bubblewrap::backend::tests::a_missing_mechanism_is_unavailable ... ok
+test backends::bubblewrap::backend::tests::a_contributed_mount_is_requested_as_contributed ... ok
 test backends::bubblewrap::backend::tests::a_payload_without_a_recorded_shell_falls_back_to_the_configuration ... ok
+test backends::bubblewrap::backend::tests::a_port_name_that_cannot_be_an_environment_variable_is_refused ... ok
+test backends::bubblewrap::backend::tests::a_copied_create_masks_nothing ... ok
+test backends::bubblewrap::backend::tests::an_unreadable_record_reports_compute_it_could_not_stop ... ok
+test backends::bubblewrap::backend::tests::both_contribution_sorts_are_available ... ok
+test backends::bubblewrap::backend::tests::a_sandbox_with_no_steps_requests_only_the_holder_command ... ok
 test backends::bubblewrap::backend::tests::inspection_reports_an_unreadable_dead_payload_as_missing ... ok
-test backends::bubblewrap::config::tests::a_backend_setup_command_points_at_the_provision_section ... ok
-test backends::bubblewrap::config::tests::a_configured_shell_replaces_the_default ... ok
+test backends::bubblewrap::backend::tests::a_command_step_carries_no_host_contribution ... ok
+test backends::bubblewrap::backend::tests::a_rebuilt_copied_workspace_runs_the_setup_steps ... ok
 test backends::bubblewrap::config::tests::a_zero_bound_is_refused ... ok
+test backends::bubblewrap::config::tests::a_configured_shell_replaces_the_default ... ok
 test backends::bubblewrap::config::tests::an_absent_bound_means_no_bound ... ok
-test backends::bubblewrap::backend::tests::inspection_reports_the_recorded_egress_when_absent ... ok
 test backends::bubblewrap::config::tests::an_empty_shell_entry_is_refused ... ok
 test backends::bubblewrap::config::tests::an_unknown_key_is_rejected_by_name ... ok
-test backends::bubblewrap::backend::tests::the_shell_comes_from_the_payload_that_created_the_sandbox ... ok
 test backends::bubblewrap::config::tests::an_unknown_network_is_refused ... ok
-test backends::bubblewrap::config::tests::the_network_setting_is_parsed ... ok
-test backends::bubblewrap::config::tests::the_shell_defaults_to_sh_dash_c ... ok
-test backends::bubblewrap::config::tests::the_section_carries_its_bounds ... ok
-test backends::bubblewrap::construct::tests::a_bad_section_is_misconfigured ... ok
+test backends::bubblewrap::config::tests::a_backend_setup_command_points_at_the_provision_section ... ok
+test backends::bubblewrap::backend::tests::the_shell_comes_from_the_payload_that_created_the_sandbox ... ok
 test backends::bubblewrap::construct::tests::the_section_builds_the_backend ... ok
-test backends::bubblewrap::environment::tests::a_credential_shaped_variable_is_carried_when_its_value_is_granted ... ok
+test backends::bubblewrap::config::tests::the_network_setting_is_parsed ... ok
 test backends::bubblewrap::environment::tests::a_host_step_is_recorded_in_provenance ... ok
-test backends::bubblewrap::backend::tests::inspection_reports_the_recorded_egress_when_live ... ok
+test backends::bubblewrap::config::tests::the_section_carries_its_bounds ... ok
 test backends::bubblewrap::environment::tests::a_later_step_overrides_an_earlier_one ... ok
 test backends::bubblewrap::environment::tests::a_path_with_nothing_usable_is_withheld ... ok
-test backends::bubblewrap::backend::tests::deleting_an_absent_sandbox_succeeds ... ok
+test backends::bubblewrap::config::tests::the_shell_defaults_to_sh_dash_c ... ok
 test backends::bubblewrap::environment::tests::a_value_inside_a_granted_path_is_kept ... ok
+test backends::bubblewrap::construct::tests::a_bad_section_is_misconfigured ... ok
+test backends::bubblewrap::environment::tests::a_credential_shaped_variable_is_carried_when_its_value_is_granted ... ok
+test backends::bubblewrap::backend::tests::inspection_reports_the_recorded_egress_when_absent ... ok
+test backends::bubblewrap::backend::tests::deleting_an_absent_sandbox_succeeds ... ok
 test backends::bubblewrap::environment::tests::a_value_inside_the_workspace_is_kept ... ok
 test backends::bubblewrap::environment::tests::a_value_naming_an_ungranted_path_keeps_the_granted_entries ... ok
 test backends::bubblewrap::environment::tests::a_value_that_is_not_a_path_list_is_kept_verbatim ... ok
@@ -52,12 +52,12 @@ test backends::bubblewrap::environment::tests::an_unmounted_path_element_is_trim
 test backends::bubblewrap::environment::tests::no_step_means_no_path ... ok
 test backends::bubblewrap::environment::tests::the_backend_owns_home_tmpdir_and_pwd ... ok
 test backends::bubblewrap::holder::tests::a_document_without_a_network_namespace_is_parsed ... ok
+test backends::bubblewrap::backend::tests::inspection_reports_the_recorded_egress_when_live ... ok
 test backends::bubblewrap::holder::tests::a_holder_binary_outside_the_host_is_unavailable ... ok
 test backends::bubblewrap::holder::tests::a_loader_trace_names_the_libraries_and_the_interpreter ... ok
 test backends::bubblewrap::holder::tests::a_record_without_a_pid_never_signals_the_process_group ... ok
 test backends::bubblewrap::holder::tests::a_sandbox_that_is_already_gone_tears_down_cleanly ... ok
 test backends::bubblewrap::holder::tests::a_truncated_document_is_not_a_status ... ok
-test backends::bubblewrap::holder::tests::a_configured_shell_replaces_the_default ... ok
 test backends::bubblewrap::holder::tests::a_user_owned_holder_binary_is_refused ... ok
 test backends::bubblewrap::holder::tests::a_view_that_never_builds_is_a_failure ... ok
 test backends::bubblewrap::holder::tests::an_empty_shell_is_a_configuration_error ... ok
@@ -65,123 +65,124 @@ test backends::bubblewrap::holder::tests::the_status_document_is_parsed ... ok
 test backends::bubblewrap::holder::tests::the_view_is_ready_only_with_every_mount_and_access ... ok
 test backends::bubblewrap::host::tests::an_absent_process_has_no_information ... ok
 test backends::bubblewrap::host::tests::the_namespace_table_is_the_record_order ... ok
-test backends::bubblewrap::holder::tests::the_holder_command_binds_the_shell_and_the_utility ... ok
-test backends::bubblewrap::holder::tests::env_is_linked_when_the_host_has_one ... ok
+test backends::bubblewrap::holder::tests::a_configured_shell_replaces_the_default ... ok
 test backends::bubblewrap::host::tests::the_system_host_reads_the_namespaces_and_root ... ok
+test backends::bubblewrap::host::tests::the_system_host_reads_this_process ... ok
 test backends::bubblewrap::join::tests::a_status_names_the_step ... ok
 test backends::bubblewrap::join::tests::every_step_has_its_own_code ... ok
-test backends::bubblewrap::host::tests::the_system_host_reads_this_process ... ok
 test backends::bubblewrap::join::tests::only_the_host_network_namespace_is_skipped ... ok
 test backends::bubblewrap::lifecycle::tests::a_pause_without_a_scope_reports_the_state_it_finds ... ok
-test backends::bubblewrap::lifecycle::tests::an_empty_member_list_is_not_paused ... ok
-test backends::bubblewrap::join::tests::output_is_bounded_but_the_stream_is_drained ... ok
 test backends::bubblewrap::lifecycle::tests::a_scoped_sandbox_is_paused_by_the_freeze_file ... ok
+test backends::bubblewrap::lifecycle::tests::an_empty_member_list_is_not_paused ... ok
+test backends::bubblewrap::lifecycle::tests::an_unscoped_sandbox_is_paused_by_signal ... ok
 test backends::bubblewrap::lifecycle::tests::limits_are_written_to_the_scope ... ok
 test backends::bubblewrap::lifecycle::tests::limits_need_a_scope ... ok
-test backends::bubblewrap::lifecycle::tests::an_unscoped_sandbox_is_paused_by_signal ... ok
-test backends::bubblewrap::payload::tests::a_newer_payload_is_unreadable ... ok
 test backends::bubblewrap::payload::tests::a_host_payload_round_trips_its_network_and_forwards ... ok
+test backends::bubblewrap::holder::tests::env_is_linked_when_the_host_has_one ... ok
+test backends::bubblewrap::payload::tests::a_newer_payload_is_unreadable ... ok
+test backends::bubblewrap::holder::tests::the_holder_command_binds_the_shell_and_the_utility ... ok
+test backends::bubblewrap::join::tests::output_is_bounded_but_the_stream_is_drained ... ok
+test backends::bubblewrap::readiness::tests::a_missing_binary_cannot_be_trusted ... ok
+test backends::bubblewrap::payload::tests::a_payload_missing_a_field_is_unavailable ... ok
+test backends::bubblewrap::readiness::tests::a_trusted_binary_is_accepted ... ok
 test backends::bubblewrap::payload::tests::a_payload_round_trips ... ok
 test backends::bubblewrap::payload::tests::a_payload_without_a_version_is_unavailable ... ok
-test backends::bubblewrap::payload::tests::a_payload_missing_a_field_is_unavailable ... ok
-test backends::bubblewrap::payload::tests::an_older_payload_is_unavailable_with_a_remedy ... ok
 test backends::bubblewrap::readiness::tests::a_group_writable_binary_is_refused ... ok
-test backends::bubblewrap::readiness::tests::a_missing_binary_cannot_be_trusted ... ok
-test backends::bubblewrap::readiness::tests::a_trusted_binary_is_accepted ... ok
 test backends::bubblewrap::readiness::tests::a_user_owned_binary_is_refused ... ok
 test backends::bubblewrap::readiness::tests::a_version_is_parsed ... ok
-test backends::bubblewrap::validate::tests::a_different_uid_is_forbidden ... ok
-test backends::bubblewrap::validate::tests::a_different_root_is_forbidden ... ok
-test backends::bubblewrap::host::tests::the_system_host_reads_the_mount_table_and_environment ... ok
-test backends::bubblewrap::validate::tests::a_missing_process_is_absent ... ok
-test backends::bubblewrap::validate::tests::a_live_record_is_live ... ok
-test backends::bubblewrap::validate::tests::a_missing_recorded_mount_is_forbidden ... ok
-test backends::bubblewrap::validate::tests::a_missing_namespace_is_forbidden ... ok
-test backends::bubblewrap::validate::tests::a_record_without_a_readable_pid_is_unsupported ... ok
-test backends::bubblewrap::validate::tests::a_reused_pid_is_forbidden ... ok
-test backends::bubblewrap::validate::tests::a_v1_record_with_a_live_pid_is_unsupported ... ok
+test backends::bubblewrap::payload::tests::an_older_payload_is_unavailable_with_a_remedy ... ok
 test backends::bubblewrap::validate::tests::a_v1_record_with_a_dead_pid_is_absent ... ok
+test backends::bubblewrap::validate::tests::a_different_root_is_forbidden ... ok
+test backends::bubblewrap::validate::tests::a_v1_record_with_a_live_pid_is_unsupported ... ok
+test backends::bubblewrap::validate::tests::a_missing_namespace_is_forbidden ... ok
+test backends::bubblewrap::validate::tests::a_missing_process_is_absent ... ok
+test backends::bubblewrap::validate::tests::a_record_without_a_readable_pid_is_unsupported ... ok
+test backends::bubblewrap::validate::tests::a_missing_recorded_mount_is_forbidden ... ok
+test backends::bubblewrap::validate::tests::a_reused_pid_is_forbidden ... ok
+test backends::bubblewrap::validate::tests::a_live_record_is_live ... ok
+test backends::bubblewrap::validate::tests::a_different_uid_is_forbidden ... ok
 test backends::bubblewrap::validate::tests::a_zombie_is_absent ... ok
-test backends::bubblewrap::validate::tests::require_maps_an_absent_sandbox_to_not_found ... ok
-test backends::bubblewrap::validate::tests::an_unreadable_payload_is_an_edition_failure ... ok
-test backends::bubblewrap::validate::tests::the_wrong_mount_access_is_forbidden ... ok
 test backends::bubblewrap::validate::tests::an_unrecorded_host_mount_is_forbidden ... ok
+test backends::bubblewrap::validate::tests::an_unreadable_payload_is_an_edition_failure ... ok
+test backends::bubblewrap::host::tests::the_system_host_reads_the_mount_table_and_environment ... ok
+test backends::bubblewrap::validate::tests::require_maps_an_absent_sandbox_to_not_found ... ok
 test backends::bubblewrap::view::tests::a_contributed_path_is_pinned_and_read_only ... ok
-test backends::bubblewrap::view::tests::a_file_mask_is_an_expected_read_only_mount ... ok
-test backends::bubblewrap::host::tests::the_system_host_finds_a_namespace_by_inode ... ok
-test backends::bubblewrap::view::tests::a_relative_path_is_refused ... ok
 test backends::bubblewrap::view::tests::a_duplicate_path_is_mounted_once ... ok
-test backends::bubblewrap::view::tests::a_path_overlapping_the_workspace_is_refused ... ok
+test backends::bubblewrap::holder::tests::a_member_that_does_not_leave_fails_the_teardown ... ok
+test backends::bubblewrap::validate::tests::the_wrong_mount_access_is_forbidden ... ok
 test backends::bubblewrap::view::tests::a_protected_root_is_refused ... ok
-test backends::bubblewrap::view::tests::the_mount_type_is_carried ... ok
-test backends::bubblewrap::view::tests::a_symlink_is_refused_rather_than_followed ... ok
-test backends::bubblewrap::workspace::tests::the_state_paths_are_keyed_by_project_and_name ... ok
-test backends::bubblewrap::view::tests::a_trusted_path_outside_the_grants_is_allowed ... ok
-test backends::bubblewrap::workspace::tests::the_workspace_name_matches_the_bound_path ... ok
-test backends::bubblewrap::view::tests::a_socket_is_refused ... ok
-test backends::docker::backend::tests::a_bound_create_binds_the_workspace_and_masks_each_path_read_only ... ok
-test backends::docker::backend::tests::a_copied_create_binds_nothing ... ok
-test backends::docker::backend::tests::a_daemon_fault_during_a_step_is_unavailable ... ok
-test backends::docker::backend::tests::a_command_failure_carries_the_step_exit_and_bounded_output ... ok
-test backends::docker::backend::tests::a_daemon_root_is_shared_only_when_it_is_a_directory_here ... ok
-test backends::docker::backend::tests::a_failed_command_step_names_the_step_and_rolls_back ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
-test backends::docker::backend::tests::a_failing_step_excerpt_keeps_both_streams ... ok
-test backends::bubblewrap::view::tests::the_argv_carries_every_invariant ... ok
-test backends::docker::backend::tests::a_missing_container_is_classified_for_every_operation ... ok
-test backends::docker::backend::tests::a_label_carries_the_base_environment_without_steps ... ok
-test backends::docker::backend::tests::a_step_deadline_names_the_deadline_and_not_a_missing_binary ... ok
-test backends::bubblewrap::view::tests::the_mask_is_rendered_after_the_workspace_bind ... ok
+test backends::bubblewrap::view::tests::a_relative_path_is_refused ... ok
 test backends::bubblewrap::view::tests::a_trusted_symlink_is_mounted_at_the_name_it_was_given ... ok
-test backends::docker::backend::tests::a_taken_host_port_is_retried_but_a_taken_name_is_not ... ok
-test backends::docker::backend::tests::a_timeout_names_the_step_and_the_budget_without_a_phantom_step ... ok
-test backends::docker::backend::tests::an_unset_image_is_a_structured_readiness_check ... ok
-test backends::docker::backend::tests::an_upload_deadline_is_an_unavailable_host_failure ... ok
-test backends::docker::backend::tests::an_unset_image_is_a_configuration_error_at_create ... ok
+test backends::bubblewrap::view::tests::a_symlink_is_refused_rather_than_followed ... ok
+test backends::bubblewrap::view::tests::the_mount_type_is_carried ... ok
+test backends::bubblewrap::view::tests::a_socket_is_refused ... ok
+test backends::bubblewrap::view::tests::a_path_overlapping_the_workspace_is_refused ... ok
+test backends::bubblewrap::view::tests::a_file_mask_is_an_expected_read_only_mount ... ok
+test backends::bubblewrap::workspace::tests::the_state_paths_are_keyed_by_project_and_name ... ok
+test backends::bubblewrap::workspace::tests::the_workspace_name_matches_the_bound_path ... ok
+test backends::docker::backend::tests::a_bound_create_binds_the_workspace_and_masks_each_path_read_only ... ok
+test backends::docker::backend::tests::a_command_failure_carries_the_step_exit_and_bounded_output ... ok
+test backends::docker::backend::tests::a_failed_command_step_names_the_step_and_rolls_back ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
+test backends::docker::backend::tests::a_copied_create_binds_nothing ... ok
+test backends::bubblewrap::view::tests::a_trusted_path_outside_the_grants_is_allowed ... ok
+test backends::docker::backend::tests::a_daemon_fault_during_a_step_is_unavailable ... ok
+test backends::bubblewrap::view::tests::the_mask_is_rendered_after_the_workspace_bind ... ok
+test backends::docker::backend::tests::a_daemon_root_is_shared_only_when_it_is_a_directory_here ... ok
+test backends::bubblewrap::view::tests::the_argv_is_the_one_the_policy_expects ... ok
+test backends::docker::backend::tests::a_failing_step_excerpt_keeps_both_streams ... ok
 test backends::docker::backend::tests::command_steps_run_in_order_in_the_workspace ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
 test backends::docker::backend::tests::create_inspect_and_delete_are_idempotent ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
-test backends::bubblewrap::view::tests::the_argv_is_the_one_the_policy_expects ... ok
+test backends::docker::backend::tests::a_missing_container_is_classified_for_every_operation ... ok
+test backends::docker::backend::tests::a_step_deadline_names_the_deadline_and_not_a_missing_binary ... ok
+test backends::docker::backend::tests::a_taken_host_port_is_retried_but_a_taken_name_is_not ... ok
 test backends::docker::backend::tests::the_docker_backend_applies_new_limits ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
 test backends::docker::backend::tests::the_docker_backend_conforms ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
-test backends::docker::backend::tests::capabilities_name_what_docker_provides ... ok
 test backends::docker::backend::tests::the_docker_backend_lifecycle_is_observable ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
 test backends::docker::backend::tests::the_docker_backend_rolls_back_a_failed_create ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
-test backends::docker::compute::tests::docker_connects_and_ensures_image ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
+test backends::docker::backend::tests::a_timeout_names_the_step_and_the_budget_without_a_phantom_step ... ok
+test backends::bubblewrap::holder::tests::the_view_is_waited_for ... ok
+test backends::docker::backend::tests::an_unset_image_is_a_configuration_error_at_create ... ok
+test backends::docker::backend::tests::an_unset_image_is_a_structured_readiness_check ... ok
+test backends::docker::backend::tests::an_upload_deadline_is_an_unavailable_host_failure ... ok
+test backends::bubblewrap::view::tests::the_argv_carries_every_invariant ... ok
+test backends::docker::backend::tests::enumeration_rebuilds_the_record_from_labels ... ok
+test backends::docker::backend::tests::output_is_bounded_at_the_boundary ... ok
+test backends::docker::backend::tests::the_create_budget_is_fixed ... ok
+test backends::docker::backend::tests::a_label_carries_the_base_environment_without_steps ... ok
 test backends::docker::backend::tests::the_sentinel_reads_a_host_file_through_a_read_only_bind ... ok
 test backends::docker::backend::tests::the_step_loop_names_the_failing_step_and_keeps_completed_ones ... ok
+test backends::docker::backend::tests::the_step_loop_returns_only_completed_steps_in_order ... ok
+test backends::bubblewrap::host::tests::the_system_host_finds_a_namespace_by_inode ... ok
 test backends::docker::backend::tests::transfers_inside_the_workspace_are_allowed ... ok
+test backends::docker::compute::tests::docker_connects_and_ensures_image ... ignored, requires a Docker daemon; run with --ignored and LITTERBOX_DOCKER_TESTS=1
 test backends::docker::backend::tests::transfers_outside_the_workspace_are_denied ... ok
 test backends::docker::compute::tests::a_remote_cleartext_endpoint_is_refused ... ok
 test backends::docker::compute::tests::summary_names_drop_the_docker_leading_slash ... ok
-test backends::docker::backend::tests::output_is_bounded_at_the_boundary ... ok
-test backends::docker::backend::tests::enumeration_rebuilds_the_record_from_labels ... ok
-test backends::docker::backend::tests::the_create_budget_is_fixed ... ok
-test backends::docker::backend::tests::the_step_loop_returns_only_completed_steps_in_order ... ok
 test backends::docker::compute::transfer_tests::the_archive_buffer_refuses_to_grow_past_the_limit ... ok
 test backends::docker::compute::transfer_tests::the_staged_file_refuses_to_grow_past_the_limit ... ok
-test backends::docker::config::tests::a_capability_name_is_validated ... ok
+test backends::docker::backend::tests::capabilities_name_what_docker_provides ... ok
 test backends::docker::config::tests::a_backend_setup_command_points_at_the_provision_section ... ok
+test backends::docker::config::tests::a_capability_name_is_validated ... ok
 test backends::docker::config::tests::a_missing_or_blank_image_is_reported_as_empty_settings ... ok
 test backends::docker::config::tests::a_zero_bound_is_refused_rather_than_unbounded ... ok
-test backends::docker::compute::transfer_tests::extraction_refuses_an_archive_over_the_configured_limit ... ok
 test backends::docker::config::tests::an_unknown_key_is_rejected_by_name ... ok
 test backends::docker::config::tests::granting_every_capability_is_refused ... ok
-test backends::docker::config::tests::settings_carry_the_image ... ok
-test backends::docker::config::tests::the_defaults_bound_memory_and_cpu ... ok
 test backends::docker::config::tests::the_section_can_raise_the_bounds ... ok
-test backends::docker::compute::transfer_tests::extract_rejects_symlinks_and_writes_nothing ... ok
 test backends::docker::config::tests::the_transfer_limit_follows_the_section ... ok
-test backends::docker::compute::transfer_tests::a_rejected_link_does_not_abort_the_transfer ... ok
-test backends::docker::error::tests::a_configuration_refusal_keeps_its_class ... ok
-test backends::docker::compute::transfer_tests::extraction_strips_the_workspace_the_caller_reports ... ok
+test backends::docker::compute::transfer_tests::extract_rejects_symlinks_and_writes_nothing ... ok
 test backends::docker::compute::transfer_tests::extract_rejects_parent_traversal ... ok
+test backends::docker::compute::transfer_tests::extraction_refuses_an_archive_over_the_configured_limit ... ok
+test backends::docker::compute::transfer_tests::extraction_strips_the_workspace_the_caller_reports ... ok
+test backends::docker::compute::transfer_tests::the_transfer_keeps_a_long_path_with_its_metadata ... ok
+test backends::docker::compute::transfer_tests::a_rejected_link_does_not_abort_the_transfer ... ok
+test backends::docker::compute::transfer_tests::the_transfer_keeps_only_what_the_selector_wants ... ok
+test backends::docker::compute::transfer_tests::a_rejected_entry_does_not_count_toward_the_limit ... ok
+test backends::docker::error::tests::a_configuration_refusal_keeps_its_class ... ok
 test backends::docker::error::tests::a_daemon_that_disappears_is_unavailable_not_failed ... ok
 test backends::environment::tests::a_fully_granted_path_list_is_kept_verbatim ... ok
 test backends::environment::tests::a_lone_absent_path_is_removed ... ok
-test backends::docker::compute::transfer_tests::a_rejected_entry_does_not_count_toward_the_limit ... ok
-test backends::docker::compute::transfer_tests::the_transfer_keeps_only_what_the_selector_wants ... ok
 test backends::environment::tests::a_path_list_keeps_only_its_granted_elements ... ok
 test backends::environment::tests::a_path_list_with_nothing_granted_is_removed ... ok
-test backends::docker::compute::transfer_tests::the_transfer_keeps_a_long_path_with_its_metadata ... ok
 test backends::environment::tests::a_value_that_is_not_a_path_list_is_kept_verbatim ... ok
 test backends::environment::tests::a_workspace_path_is_granted ... ok
 test backends::registry::tests::a_degraded_check_without_a_fallback_is_not_refused ... ok
@@ -197,51 +198,54 @@ test backends::registry::tests::an_unknown_backend_lists_what_exists ... ok
 test backends::registry::tests::bubblewrap_is_compiled_in_on_linux ... ok
 test backends::registry::tests::docker_is_compiled_in_and_is_the_default ... ok
 test backends::registry::tests::the_user_can_name_a_backend ... ok
-test backends::shared::tests::both_streams_are_labelled ... ok
 test backends::shared::tests::a_failing_step_names_the_backend_step_and_exit ... ok
 test backends::shared::tests::a_successful_step_is_recorded_and_host_steps_are_skipped ... ok
 test backends::shared::tests::a_transport_error_is_mapped_by_the_backend ... ok
+test backends::shared::tests::both_streams_are_labelled ... ok
 test backends::shared::tests::output_is_bounded_at_the_boundary ... ok
-test backends::transfer::tests::an_absolute_sandbox_path_names_the_root ... ok
 test backends::transfer::tests::a_download_of_a_masked_path_is_refused ... ok
-test backends::transfer::tests::a_staged_link_out_of_the_tree_is_refused ... ok
 test backends::transfer::tests::a_planted_link_component_is_refused ... ok
+test backends::transfer::tests::a_staged_link_out_of_the_tree_is_refused ... ok
+test backends::transfer::tests::an_absolute_sandbox_path_names_the_root ... ok
 test backends::transfer::tests::an_upload_into_a_masked_path_is_refused ... ok
 test backends::transfer::tests::a_staged_link_inside_the_tree_is_kept ... ok
-test cli::tests::a_degraded_fallback_needs_acceptance_to_exit_zero ... ok
 test cli::tests::a_denied_step_and_a_structured_error_are_reported ... ok
+test cli::tests::a_denied_step_is_reported_in_json_with_its_notices ... ok
 test cli::tests::a_doctor_step_without_a_kind_is_not_labelled_command ... ok
 test cli::tests::a_not_ready_step_without_a_class_exits_one ... ok
 test cli::tests::a_ready_project_exits_zero ... ok
-test cli::tests::a_denied_step_is_reported_in_json_with_its_notices ... ok
+test cli::tests::a_recording_failure_has_a_generic_cli_warning ... ok
 test cli::tests::a_resolver_error_sets_the_class_and_the_exit_code ... ok
 test cli::tests::a_sandboxed_exit_status_cannot_collide_with_the_taxonomy ... ok
-test cli::tests::an_inspection_error_or_unknown_status_fails_list ... ok
-test cli::tests::an_early_failure_still_renders_a_json_report ... ok
+test backends::shared::tests::the_budget_bounds_a_slow_sequence ... ok
+test backends::docker::config::tests::settings_carry_the_image ... ok
+test backends::docker::config::tests::the_defaults_bound_memory_and_cpu ... ok
 test cli::tests::an_unavailable_backend_exits_with_the_unavailable_class ... ok
-test cli::tests::restore_explanations_stay_at_the_text_boundary ... ok
+test cli::tests::a_degraded_fallback_needs_acceptance_to_exit_zero ... ok
+test cli::tests::an_early_failure_still_renders_a_json_report ... ok
+test cli::tests::an_inspection_error_or_unknown_status_fails_list ... ok
 test cli::tests::an_unavailable_contribution_sets_the_class_and_the_exit_code ... ok
-test cli::tests::the_doctor_builder_marks_a_command_step_denied_without_mutating ... ok
+test cli::tests::restore_explanations_stay_at_the_text_boundary ... ok
 test cli::tests::the_doctor_report_names_each_step_and_its_state ... ok
-test cli::tests::the_doctor_text_names_an_unrestricted_backend_set ... ok
-test cli::tests::the_fetch_instruction_matches_the_selected_tool ... ok
 test cli::tests::the_kind_registry_names_only_known_kinds ... ok
 test cli::tests::two_steps_keep_the_list_order ... ok
+test cli::tests::the_doctor_builder_marks_a_command_step_denied_without_mutating ... ok
+test cli::tests::the_doctor_text_names_an_unrestricted_backend_set ... ok
+test cli::tests::the_fetch_instruction_matches_the_selected_tool ... ok
 test cli::tests::unix_seconds_format_as_utc ... ok
 test compose::tests::a_git_record_selects_its_own_store_mode ... ok
-test compose::tests::a_legacy_record_selects_git ... ok
 test compose::tests::a_name_without_a_record_uses_the_selection ... ok
-test compose::tests::a_recorded_tool_wins_without_mutating_the_selection ... ok
-test backends::bubblewrap::holder::tests::a_member_that_does_not_leave_fails_the_teardown ... ok
-test backends::bubblewrap::workspace::tests::a_staged_tree_is_copied_with_its_contents ... ok
 test compose::tests::a_selected_tool_without_a_backend_is_refused ... ok
+test compose::tests::a_recorded_tool_wins_without_mutating_the_selection ... ok
+test compose::tests::a_recorded_tool_without_a_backend_is_refused ... ok
+test compose::tests::a_legacy_record_selects_git ... ok
 test compose::tests::an_absent_binding_stays_unset ... ok
 test compose::tests::an_unknown_binding_fails_with_the_key_named ... ok
 test compose::tests::git_config_is_refused_under_direct ... ok
 test compose::tests::git_settings_read_the_binding_from_the_section ... ok
-test backends::bubblewrap::holder::tests::the_view_is_waited_for ... ok
-test compose::tests::a_recorded_tool_without_a_backend_is_refused ... ok
 test compose::tests::no_record_and_no_selection_names_the_file ... ok
+test backends::bubblewrap::workspace::tests::a_staged_tree_is_copied_with_its_contents ... ok
+test compose::tests::open_existing_refuses_a_missing_jj_store_without_creating_it ... ok
 test compose::tests::open_existing_refuses_a_missing_store_without_creating_it ... ok
 test config::tests::a_backend_sequence_that_is_not_an_array_is_refused ... ok
 test config::tests::a_local_backend_table_keeps_machine_settings_and_extracts_provision ... ok
@@ -257,335 +261,351 @@ test config::tests::a_project_setting_the_network_is_reported_and_ignored ... ok
 test config::tests::a_project_setting_the_vcs_section_is_reported_and_ignored ... ok
 test config::tests::a_provisioning_issue_display_carries_the_remedy ... ok
 test config::tests::a_sequence_entry_that_is_not_an_identity_is_refused ... ok
+test backends::registry::tests::introspection_marks_exactly_the_selected_backend ... ok
 test config::tests::an_empty_local_definition_list_removes_inherited_sequences ... ok
-test config::tests::an_empty_local_sequence_removes_the_project_sequence ... ok
+test backends::registry::tests::introspection_derives_standard_capabilities_from_the_facets ... ok
 test config::tests::an_invalid_sequence_key_is_refused_and_escaped ... ok
 test config::tests::an_unknown_provisioning_kind_parses_and_is_kept_for_validation ... ok
 test config::tests::backend_name_boundaries_are_enforced ... ok
+test config::tests::an_empty_local_sequence_removes_the_project_sequence ... ok
+test backends::docker::compute::transfer_tests::upload_skips_symlinks_without_reading_the_target ... ok
 test config::tests::forwarding_defaults_to_loopback ... ok
 test config::tests::local_machine_flags_reach_the_merged_configuration ... ok
-test config::tests::provision_definitions_and_sequences_parse ... ok
-test config::tests::take_provision_returns_none_when_the_key_is_absent ... ok
-test backends::shared::tests::the_budget_bounds_a_slow_sequence ... ok
-test config::tests::the_git_table_is_gone ... ok
-test backends::docker::compute::transfer_tests::upload_skips_symlinks_without_reading_the_target ... ok
-test config::tests::the_local_file_chooses_the_mechanism_and_the_project_supplies_its_needs ... ok
-test config::tests::the_local_definitions_replace_the_project_definitions ... ok
-test config::tests::the_local_file_overrides_the_project_file ... ok
 test backends::transfer::tests::uploads_land_inside_the_workspace_only ... ok
-test config::tests::the_local_file_selects_the_machine_settings_and_overrides_ports ... ok
-test config::tests::the_local_file_supplies_the_vcs_settings ... ok
-test config::tests::the_store_view_is_machine_owned ... ok
-test backends::transfer::tests::a_recursive_download_skips_masked_paths ... ok
-test config::tests::the_local_supported_set_replaces_the_project_one ... ok
+test config::tests::provision_definitions_and_sequences_parse ... ok
+test config::tests::the_git_table_is_gone ... ok
+test config::tests::take_provision_returns_none_when_the_key_is_absent ... ok
+test config::tests::the_local_definitions_replace_the_project_definitions ... ok
 test config::tests::the_local_override_replaces_a_backend_sequence ... ok
+test config::tests::the_local_supported_set_replaces_the_project_one ... ok
+test config::tests::the_local_file_chooses_the_mechanism_and_the_project_supplies_its_needs ... ok
+test config::tests::the_local_file_overrides_the_project_file ... ok
+test config::tests::the_local_file_selects_the_machine_settings_and_overrides_ports ... ok
 test config_loader::tests::a_bind_that_is_not_an_address_is_refused ... ok
+test config::tests::the_store_view_is_machine_owned ... ok
+test config::tests::the_local_file_supplies_the_vcs_settings ... ok
 test backends::transfer::tests::a_staged_tree_is_copied_with_its_contents ... ok
-test backends::transfer::tests::downloads_keep_the_selector_and_copy_links_as_links ... ok
 test config_loader::tests::a_local_backend_sequence_reaches_the_merged_sequences ... ok
 test config_loader::tests::a_local_backend_sequence_survives_the_user_settings ... ok
 test config_loader::tests::a_local_override_cannot_carry_machine_settings ... ok
-test config_loader::tests::a_local_override_may_carry_project_keys ... ok
-test config_loader::tests::a_local_override_setting_the_network_is_refused ... ok
+test backends::transfer::tests::a_recursive_download_skips_masked_paths ... ok
+test backends::transfer::tests::downloads_keep_the_selector_and_copy_links_as_links ... ok
+test cli::tests::the_backend_table_names_the_selected_backend ... ok
 test config_loader::tests::a_local_override_outside_a_worktree_is_refused ... ok
-test config_loader::tests::a_missing_configuration_file_is_none_and_a_directory_is_refused ... ok
+test config_loader::tests::a_local_override_setting_the_network_is_refused ... ok
 test config_loader::tests::a_moved_docker_section_is_explained ... ok
 test config_loader::tests::a_project_granting_itself_consent_is_refused ... ok
-test config_loader::tests::a_symlinked_local_override_is_refused ... ok
-test config_loader::tests::a_symlinked_ancestor_of_the_project_config_is_refused ... ok
+test config_loader::tests::a_missing_configuration_file_is_none_and_a_directory_is_refused ... ok
+test config_loader::tests::a_local_override_may_carry_project_keys ... ok
 test config_loader::tests::a_user_configuration_cannot_declare_project_steps ... ok
-test config_loader::tests::a_local_override_cannot_choose_the_store_view ... ok
-test config_loader::tests::a_local_override_in_a_bare_repository_is_refused ... ok
 test config_loader::tests::a_local_override_carries_the_vcs_section ... ok
+test config_loader::tests::a_local_override_in_a_bare_repository_is_refused ... ok
 test config_loader::tests::an_empty_table_is_not_a_moved_section ... ok
+test config_loader::tests::a_symlinked_ancestor_of_the_project_config_is_refused ... ok
 test config_loader::tests::every_project_key_loads_and_report_only_keys_still_reach_merge ... ok
-test config_loader::tests::a_regular_untracked_local_override_is_accepted ... ok
+test config_loader::tests::a_symlinked_local_override_is_refused ... ok
 test config_loader::tests::an_oversized_configuration_file_is_refused ... ok
+test config_loader::tests::a_local_override_cannot_choose_the_store_view ... ok
 test config_loader::tests::a_committed_local_override_is_refused_even_when_removed_from_the_index ... ok
-test config_loader::tests::a_user_configuration_cannot_set_the_vcs_section ... ok
-test config_loader::tests::provisioning_accepts_a_well_formed_schema ... ok
-test config_loader::tests::provisioning_caps_one_backends_sequence ... ok
-test config_loader::tests::provisioning_caps_the_number_of_steps ... ok
-test config_loader::tests::provisioning_rejects_a_duplicate_identity ... ok
 test config_loader::tests::a_tracked_local_override_is_refused ... ok
-test config_loader::tests::provisioning_rejects_a_missing_installable ... ok
+test config_loader::tests::a_regular_untracked_local_override_is_accepted ... ok
+test config_loader::tests::provisioning_caps_one_backends_sequence ... ok
+test config_loader::tests::provisioning_rejects_a_duplicate_identity ... ok
+test config_loader::tests::provisioning_caps_the_number_of_steps ... ok
+test config_loader::tests::provisioning_accepts_a_well_formed_schema ... ok
 test config_loader::tests::provisioning_rejects_a_duplicate_in_a_sequence ... ok
+test config_loader::tests::provisioning_rejects_a_missing_installable ... ok
 test config_loader::tests::provisioning_rejects_an_empty_supported_set_with_steps ... ok
 test config_loader::tests::provisioning_rejects_an_invalid_identity ... ok
 test config_loader::tests::provisioning_rejects_an_unknown_kind ... ok
 test config_loader::tests::provisioning_rejects_an_unknown_reference ... ok
 test config_loader::tests::provisioning_requires_a_supported_set ... ok
-test config_loader::tests::provisioning_warns_about_a_sequence_for_an_unsupported_backend ... ok
 test config_loader::tests::provisioning_warns_about_a_dead_step ... ok
+test config_loader::tests::provisioning_warns_about_a_sequence_for_an_unsupported_backend ... ok
 test config_loader::tests::setup_command_is_rejected_with_the_replacement ... ok
-test config_loader::tests::load_final_rejects_a_project_key_in_the_user_configuration ... ok
-test config_loader::tests::load_final_applies_the_user_store_view ... ok
-test config_loader::tests::load_final_refuses_a_user_configuration_inside_the_project ... ok
+test config_loader::tests::the_committed_project_configurations_still_parse ... ok
 test config_loader::tests::the_merged_layers_keep_local_steps_and_user_settings ... ok
+test config_loader::tests::load_final_applies_the_user_and_local_layers ... ok
+test config_loader::tests::a_user_configuration_cannot_set_the_vcs_section ... ok
+test config_loader::tests::validate_ports_rejects_duplicate_slugs ... ok
 test config_loader::tests::validate_ports_allows_unique_slugs ... ok
 test config_loader::tests::validate_ports_caps_a_hostile_project ... ok
-test config_loader::tests::validate_ports_rejects_duplicate_slugs ... ok
-test config_loader::tests::the_committed_project_configurations_still_parse ... ok
-test config_loader::tests::load_final_applies_the_user_and_local_layers ... ok
-test config_loader::tests::validate_ports_rejects_duplicate_targets ... ok
-test config_loader::tests::validate_ports_rejects_invalid_names ... ok
-test config_loader::tests::validate_ports_rejects_invalid_targets ... ok
-test docgen::tests::both_sections_name_every_state ... ok
+test config_loader::tests::load_final_applies_the_user_store_view ... ok
+test config_loader::tests::load_final_refuses_a_user_configuration_inside_the_project ... ok
 test docgen::tests::each_section_names_the_surface_it_documents ... ok
 test docgen::tests::the_cli_section_names_the_delete_flags ... ok
 test docgen::tests::the_mcp_section_documents_workspace_blocks ... ok
 test domain::tests::scm_mode_default_is_remote ... ok
 test domain::tests::slugify_name_rejects_empty_slug ... ok
+test config_loader::tests::a_user_configuration_inside_a_linked_worktree_is_refused ... ok
 test domain::tests::slugify_replaces_and_collapses ... ok
 test domain::tests::slugify_trims_dashes ... ok
-test mcp::error::tests::a_lock_timeout_maps_to_a_retryable_conflict_with_wait_context ... ok
 test mcp::error::tests::a_config_load_provisioning_issue_keeps_its_fields ... ok
+test mcp::error::tests::a_lock_timeout_maps_to_a_retryable_conflict_with_wait_context ... ok
 test mcp::tests::a_command_payload_keeps_the_output_when_recording_fails ... ok
 test mcp::tests::a_denied_failure_is_an_invalid_request_with_consent_fields ... ok
 test mcp::tests::a_failed_command_carries_its_exit_code_and_output ... ok
-test mcp::tests::a_mutation_reports_the_snapshot_failure_only_when_it_happens ... ok
 test mcp::tests::a_misconfigured_failure_is_an_internal_error_with_no_backend ... ok
-test mcp::tests::a_provisioning_failure_carries_the_step_and_kind ... ok
-test mcp::tests::build_bash_command_with_timeout ... ok
-test mcp::tests::bash_in_sandbox_success ... ok
+test config_loader::tests::validate_ports_rejects_duplicate_targets ... ok
+test config_loader::tests::validate_ports_rejects_invalid_names ... ok
+test config_loader::tests::validate_ports_rejects_invalid_targets ... ok
+test docgen::tests::both_sections_name_every_state ... ok
 test mcp::tests::bash_in_sandbox_non_zero_exit ... ok
+test mcp::tests::bash_in_sandbox_success ... ok
+test mcp::tests::build_bash_command_with_timeout ... ok
 test mcp::tests::build_bash_command_with_workdir ... ok
 test mcp::tests::build_bash_command_with_workdir_and_timeout ... ok
 test mcp::tests::classify_ls_failure_not_found ... ok
 test mcp::tests::classify_ls_failure_permission_denied ... ok
-test config_loader::tests::a_user_configuration_inside_a_linked_worktree_is_refused ... ok
 test mcp::tests::classify_read_failure_invalid_path ... ok
 test mcp::tests::classify_read_failure_permission_denied ... ok
 test mcp::tests::every_script_tool_runs_the_sandbox_shell ... ok
+test mcp::tests::a_mutation_reports_the_snapshot_failure_only_when_it_happens ... ok
+test cli::tests::the_backend_json_carries_the_selected_flag ... ok
 test mcp::tests::glob_entries_invalid_pattern ... ok
+test mcp::tests::every_tool_exposes_the_documented_arguments_and_no_backend_setting ... ok
+test config_loader::tests::load_final_rejects_a_project_key_in_the_user_configuration ... ok
 test config_loader::tests::the_user_config_path_must_be_absolute_and_outside_the_checkout ... ok
-test cli::tests::the_backend_table_names_the_selected_backend ... ok
-test mcp::tests::glob_in_sandbox_invalid_pattern ... ok
-test backends::registry::tests::introspection_derives_standard_capabilities_from_the_facets ... ok
-test mcp::tests::glob_in_sandbox_matches_with_base ... ok
-test mcp::tests::glob_in_sandbox_no_matches ... ok
+test mcp::tests::concurrent_project_lookups_share_one_constructed_source ... ok
 test mcp::tests::grep_in_sandbox_include_filter ... ok
+test mcp::tests::glob_in_sandbox_no_matches ... ok
 test mcp::tests::grep_in_sandbox_invalid_pattern ... ok
-test mcp::tests::glob_entries_with_base ... ok
-test backends::registry::tests::introspection_marks_exactly_the_selected_backend ... ok
-test mcp::tests::grep_in_sandbox_no_matches ... ok
-test mcp::tests::grep_in_sandbox_missing_path ... ok
 test mcp::tests::grep_in_sandbox_matches ... ok
-test mcp::tests::a_poisoned_project_cache_is_an_mcp_error ... ok
-test mcp::tests::ls_in_sandbox_empty_directory ... ok
+test mcp::tests::grep_in_sandbox_missing_path ... ok
+test mcp::tests::grep_in_sandbox_no_matches ... ok
 test mcp::tests::list_dir_non_recursive ... ok
-test mcp::tests::map_bash_error_missing_sandbox ... ok
-test mcp::tests::ls_in_sandbox_non_recursive ... ok
-test mcp::tests::ls_in_sandbox_recursive ... ok
 test mcp::tests::list_dir_recursive ... ok
+test mcp::tests::ls_in_sandbox_recursive ... ok
+test mcp::tests::ls_in_sandbox_non_recursive ... ok
+test mcp::tests::map_bash_error_missing_sandbox ... ok
 test mcp::tests::map_glob_error_missing_sandbox ... ok
 test mcp::tests::map_grep_error_invalid_pattern_message ... ok
 test mcp::tests::map_grep_error_missing_sandbox ... ok
+test mcp::tests::create_enrichment_failures_preserve_success ... ok
 test mcp::tests::map_ls_error_missing_sandbox ... ok
-test cli::tests::the_backend_json_carries_the_selected_flag ... ok
-test mcp::tests::map_write_error_missing_sandbox ... ok
 test mcp::tests::map_read_error_missing_sandbox ... ok
-test mcp::tests::every_tool_exposes_the_documented_arguments_and_no_backend_setting ... ok
+test mcp::tests::map_write_error_missing_sandbox ... ok
 test mcp::tests::patch_in_sandbox_invalid_diff ... ok
-test mcp::tests::patch_in_sandbox_missing_path ... ok
 test mcp::tests::patch_in_sandbox_success ... ok
-test mcp::tests::read_file_missing_returns_error ... ok
-test mcp::tests::read_in_sandbox_full_content ... ok
+test mcp::tests::patch_in_sandbox_missing_path ... ok
+test mcp::tests::a_provisioning_failure_carries_the_step_and_kind ... ok
+test mcp::tests::a_poisoned_project_cache_is_an_mcp_error ... ok
+test mcp::tests::project_for_does_not_cache_a_missing_name_record ... ok
+test mcp::tests::project_for_constructs_once_and_distinguishes_complete_sources ... ok
+test mcp::tests::project_for_builds_the_selected_backend_lazily_for_a_new_name ... ok
+test mcp::tests::glob_entries_with_base ... ok
 test mcp::tests::read_file_full_content ... ok
-test mcp::tests::read_file_slice_content ... ok
-test mcp::tests::concurrent_project_lookups_share_one_constructed_source ... ok
+test mcp::tests::project_for_reads_a_record_without_opening_the_selected_backend ... ok
+test mcp::tests::glob_in_sandbox_matches_with_base ... ok
+test mcp::tests::glob_in_sandbox_invalid_pattern ... ok
 test mcp::tests::read_file_slice_out_of_range ... ok
+test mcp::tests::read_in_sandbox_full_content ... ok
 test mcp::tests::read_in_sandbox_missing_file_returns_not_found ... ok
 test mcp::tests::read_in_sandbox_slice_content ... ok
+test mcp::tests::project_for_retries_a_failed_open_without_caching_it ... ok
 test mcp::tests::recording_errors_redact_host_paths_and_backend_stderr ... ok
+test mcp::tests::recovery_and_workspace_guidance_redact_host_paths ... ok
+test mcp::tests::ports_and_status_append_workspace_blocks ... ok
+test mcp::tests::ls_in_sandbox_empty_directory ... ok
 test mcp::tests::resolve_sandbox_path_relative ... ok
-test mcp::tests::shell_escape_handles_quotes ... ok
 test mcp::tests::the_error_data_carries_the_class_the_code_cannot ... ok
-test mcp::tests::the_sandbox_ports_response_carries_the_neutral_forward_shape ... ok
+test mcp::tests::read_file_missing_returns_error ... ok
+test mcp::tests::shell_escape_handles_quotes ... ok
+test mcp::tests::read_file_slice_content ... ok
 test mcp::tests::workspace_blocks_map_every_source_state ... ok
-test mcp::tests::create_enrichment_failures_preserve_success ... ok
+test mcp::tests::the_sandbox_ports_response_carries_the_neutral_forward_shape ... ok
 test mcp::tests::write_in_sandbox_missing_path ... ok
+test metadata_store::record_tests::a_legacy_resolution_loads_without_migration ... ok
+test mcp::tests::the_agent_facing_tool_names_are_unchanged ... ok
+test metadata_store::record_tests::a_missing_record_is_none ... ok
 test mcp::tests::write_in_sandbox_permission_denied ... ok
 test mcp::tests::write_in_sandbox_success ... ok
-test metadata_store::record_tests::a_missing_record_is_none ... ok
-test mcp::tests::project_for_retries_a_failed_open_without_caching_it ... ok
-test metadata_store::record_tests::a_legacy_resolution_loads_without_migration ... ok
-test mcp::tests::project_for_constructs_once_and_distinguishes_complete_sources ... ok
 test metadata_store::record_tests::a_record_without_a_binding_reads_as_copied ... ok
-test mcp::tests::the_agent_facing_tool_names_are_unchanged ... ok
-test mcp::tests::project_for_does_not_cache_a_missing_name_record ... ok
 test metadata_store::record_tests::a_record_without_a_merge_reads_as_none ... ok
-test metadata_store::record_tests::a_legacy_record_loads_and_is_never_rewritten ... ok
 test metadata_store::record_tests::a_record_without_a_sandbox_table_is_corrupt ... ok
+test mcp::tests::project_for_selects_records_through_the_real_server ... ok
 test metadata_store::record_tests::an_empty_record_is_corrupt ... ok
+test metadata_store::record_tests::a_record_whose_name_does_not_match_its_file_is_corrupt ... ok
 test metadata_store::record_tests::a_record_round_trips_with_its_backend_and_branch ... ok
-test metadata_store::record_tests::unparsable_toml_is_corrupt ... ok
+test metadata_store::record_tests::a_recorded_binding_round_trips ... ok
+test metadata_store::record_tests::a_recorded_merge_round_trips ... ok
+test metadata_store::record_tests::a_legacy_record_loads_and_is_never_rewritten ... ok
 test orchestrator::bulk::tests::a_real_failure_is_reported_and_the_batch_continues ... ok
 test orchestrator::bulk::tests::a_vanished_sandbox_is_skipped_not_fatal ... ok
-test orchestrator::history::tests::restore_workspace_outcomes_have_stable_json_tokens ... ok
 test orchestrator::bulk::tests::every_sandbox_is_paused ... ok
-test metadata_store::record_tests::a_record_whose_name_does_not_match_its_file_is_corrupt ... ok
-test metadata_store::record_tests::a_recorded_merge_round_trips ... ok
-test orchestrator::lock::tests::cancelling_a_file_wait_leaves_no_lock_or_blocking_wait_behind ... ok
-test metadata_store::record_tests::removing_a_record_removes_the_file ... ok
+test orchestrator::history::tests::restore_workspace_outcomes_have_stable_json_tokens ... ok
+test mcp::tests::sandbox_create_uses_startup_for_a_genuinely_new_name ... ok
+test metadata_store::record_tests::unparsable_toml_is_corrupt ... ok
+test mcp::tests::create_preserves_success_when_status_and_inspection_enrichment_fail ... ok
+test mcp::tests::sandbox_create_repairs_a_cross_tool_record_with_its_own_project ... ok
 test orchestrator::outcome::tests::a_clean_block_omits_reason_and_next ... ok
-test metadata_store::record_tests::a_recorded_binding_round_trips ... ok
 test orchestrator::outcome::tests::a_conflict_view_preserves_the_vcs_conflict_details ... ok
 test orchestrator::outcome::tests::a_diverged_block_carries_its_reason_and_conflicts ... ok
 test orchestrator::outcome::tests::a_dropped_tip_is_carried_in_the_block ... ok
-test orchestrator::lock::tests::file_contention_times_out_and_recovers ... ok
 test orchestrator::outcome::tests::a_source_status_without_a_sandbox_keeps_the_null_field ... ok
-test orchestrator::reconcile::tests::a_moved_branch_or_a_held_merge_observes ... ok
+test orchestrator::lock::tests::file_contention_times_out_and_recovers ... ok
 test orchestrator::lock::tests::wait_contention_and_acquisition_logs_carry_the_lock_context ... ok
-test orchestrator::outcome::tests::a_status_block_without_a_sandbox_omits_the_empty_revision ... ok
-test orchestrator::outcome::tests::a_status_block_preserves_the_complete_conflict_view ... ok
-test orchestrator::reconcile::tests::a_synced_read_defers_the_observation ... ok
-test orchestrator::lock::tests::local_contention_times_out_and_recovers ... ok
 test orchestrator::reconcile::tests::a_stored_merge_reads_as_pending ... ok
-test mcp::tests::ports_and_status_append_workspace_blocks ... ok
+test orchestrator::lock::tests::cancelling_a_file_wait_leaves_no_lock_or_blocking_wait_behind ... ok
+test orchestrator::reconcile::tests::a_synced_read_defers_the_observation ... ok
+test orchestrator::lock::tests::path_aliases_are_refused_before_creating_lock_files ... ok
+test orchestrator::lock::tests::local_contention_times_out_and_recovers ... ok
 test orchestrator::reconcile::tests::replacement_arguments_keep_paths_out_of_shell_source ... ok
-test mcp::tests::sandbox_create_uses_startup_for_a_genuinely_new_name ... ok
-test orchestrator::reconcile::tests::replacement_surfaces_an_apply_failure ... ok
-test orchestrator::reconcile::tests::adopt_history_propagates_ref_write_failures ... ok
-test orchestrator::reconcile::tests::adopt_history_moves_contained_sandbox_and_synced_refs ... ok
-test orchestrator::record::tests::a_configured_slug_that_is_a_path_is_refused ... ok
 test orchestrator::reconcile::tests::adopt_history_preserves_a_dirty_bound_workspace_for_snapshot ... ok
+test orchestrator::reconcile::tests::adopt_history_moves_contained_sandbox_and_synced_refs ... ok
+test orchestrator::outcome::tests::a_status_block_preserves_the_complete_conflict_view ... ok
+test metadata_store::record_tests::removing_a_record_removes_the_file ... ok
+test orchestrator::outcome::tests::a_status_block_without_a_sandbox_omits_the_empty_revision ... ok
+test orchestrator::reconcile::tests::a_moved_branch_or_a_held_merge_observes ... ok
+test orchestrator::record::tests::a_configured_slug_that_is_a_path_is_refused ... ok
 test orchestrator::record::tests::a_configured_slug_wins_over_the_directory_name ... ok
+test orchestrator::reconcile::tests::replacement_surfaces_an_apply_failure ... ok
 test orchestrator::record::tests::an_absent_slug_falls_back_to_the_directory_name ... ok
 test orchestrator::reconcile::tests::adopt_history_records_non_ancestor_instead_of_dropping_it ... ok
+test orchestrator::reconcile::tests::adopt_history_propagates_ref_write_failures ... ok
 test orchestrator::record::tests::an_empty_canonical_name_is_refused_before_the_record_lookup ... ok
 test orchestrator::reconcile::tests::replacement_uses_one_upload_and_one_exec ... ok
-test orchestrator::record::tests::stored_git_modes_and_unsupported_tools_keep_their_own_vocabulary ... ok
-test orchestrator::record::tests::a_canonical_name_loads_its_record ... ok
-test orchestrator::record::tests::the_namespace_suffix_stays_eight_lowercase_hex_digits ... ok
-test orchestrator::record::tests::missing_and_corrupt_records_still_select_no_source ... ok
-test mcp::tests::sandbox_create_repairs_a_cross_tool_record_with_its_own_project ... ok
-test orchestrator::report::tests::source_state_prefers_resolution_then_divergence_then_clean ... ok
-test orchestrator::record::tests::a_name_is_canonicalised_before_the_record_lookup ... ok
-test orchestrator::report::tests::the_orchestrator_report_flattens_vcs_facts_and_adds_record_facts ... ok
 test orchestrator::record::tests::an_absolute_path_cannot_select_a_matching_record_outside_the_directory ... ok
-test orchestrator::reconcile::tests::snapshot_retries_once_after_an_external_push ... ok
-test orchestrator::resolve::resolution_tests::begin_fails_on_a_shared_branch_tip_that_already_conflicts ... ok
+test orchestrator::record::tests::a_canonical_name_loads_its_record ... ok
+test orchestrator::record::tests::a_name_is_canonicalised_before_the_record_lookup ... ok
+test orchestrator::record::tests::stored_git_modes_and_unsupported_tools_keep_their_own_vocabulary ... ok
+test orchestrator::record::tests::the_namespace_suffix_stays_eight_lowercase_hex_digits ... ok
+test orchestrator::report::tests::source_state_prefers_resolution_then_divergence_then_clean ... ok
 test orchestrator::record::tests::separators_cannot_select_a_record_in_another_directory ... ok
+test orchestrator::report::tests::the_orchestrator_report_flattens_vcs_facts_and_adds_record_facts ... ok
+test orchestrator::resolve::resolution_tests::begin_fails_on_a_shared_branch_tip_that_already_conflicts ... ok
+test orchestrator::record::tests::missing_and_corrupt_records_still_select_no_source ... ok
 test orchestrator::record::tests::traversal_cannot_select_a_matching_record_outside_the_directory ... ok
-test orchestrator::resolve::resolution_tests::begin_without_a_conflict_reports_the_state ... ok
-test orchestrator::resolve::resolution_tests::copied_begin_without_a_conflict_does_not_rewrite_the_workspace ... ok
-test mcp::tests::project_for_selects_records_through_the_real_server ... ok
-test orchestrator::resolve::resolution_tests::begin_snapshots_the_workspace_before_reading_the_sandbox_side ... ok
-test orchestrator::resolve::resolution_tests::abandon_clears_the_record ... ok
-test orchestrator::resolve::resolution_tests::begin_records_the_resolution_and_a_second_begin_is_refused ... ok
-test orchestrator::reconcile::tests::snapshot_race_retries_are_bounded ... ok
+test orchestrator::reconcile::tests::snapshot_retries_once_after_an_external_push ... ok
+test orchestrator::resolve::resolution_tests::a_publishing_record_failure_retries_from_preparing ... ok
 test orchestrator::resolve::resolution_tests::a_phase_update_failure_retains_publishing_for_retry ... ok
+test orchestrator::resolve::resolution_tests::begin_without_a_conflict_reports_the_state ... ok
+test orchestrator::reconcile::tests::snapshot_race_retries_are_bounded ... ok
+test orchestrator::resolve::resolution_tests::copied_begin_without_a_conflict_does_not_rewrite_the_workspace ... ok
+test orchestrator::resolve::resolution_tests::abandon_clears_the_record ... ok
+test orchestrator::resolve::resolution_tests::begin_snapshots_the_workspace_before_reading_the_sandbox_side ... ok
+test orchestrator::resolve::resolution_tests::begin_records_the_resolution_and_a_second_begin_is_refused ... ok
+test orchestrator::resolve::resolution_tests::preparing_is_durable_before_the_first_backend_mutation ... ok
+test orchestrator::resolve::resolution_tests::publishing_blocks_finish_and_abandon_remains_a_recovery_exit ... ok
 test orchestrator::resolve::resolution_tests::the_error_names_a_git_fix_for_a_git_sandbox ... ok
-test orchestrator::restore::tests::bound_workspace_application_leaves_the_tree_to_the_vcs ... ok
 test orchestrator::resolve::resolution_tests::copied_publication_is_recorded_before_upload_and_made_resolving_after_it ... ok
+test orchestrator::restore::tests::bound_workspace_application_leaves_the_tree_to_the_vcs ... ok
+test orchestrator::resolve::resolution_tests::legacy_records_without_cas_facts_refuse_finish_and_abandon_before_writes ... ok
+test orchestrator::resolve::resolution_tests::finish_refuses_when_the_shared_tip_moved_after_begin ... ok
 test orchestrator::restore::tests::preflight_requires_the_resolution_flag_before_workspace_changes ... ok
+test orchestrator::restore::tests::resolution_refuses_a_conflicted_target ... ok
 test orchestrator::restore::tests::resolution_accepts_step_numbers_and_revision_prefixes ... ok
 test orchestrator::restore::tests::step_resolution_rejects_ambiguous_prefixes ... ok
-test orchestrator::restore::tests::resolution_refuses_a_conflicted_target ... ok
-test orchestrator::resolve::resolution_tests::finish_refuses_when_the_shared_tip_moved_after_begin ... ok
-test orchestrator::resolve::resolution_tests::publishing_blocks_finish_and_abandon_remains_a_recovery_exit ... ok
+test compose::tests::open_existing_does_not_install_the_default_remote ... ok
 test orchestrator::service::seam_tests::a_backend_that_cannot_mask_refuses_bound ... ok
 test orchestrator::resolve::resolution_tests::finish_reports_a_path_the_resolution_dropped ... ok
-test orchestrator::resolve::resolution_tests::legacy_records_without_cas_facts_refuse_finish_and_abandon_before_writes ... ok
-test orchestrator::restore::tests::record_finalisation_clears_merge_and_resolution_only ... ok
 test orchestrator::service::seam_tests::a_bound_create_binds_the_host_directory_and_masks_the_metadata ... ok
-test orchestrator::resolve::resolution_tests::finish_fails_while_conflicts_remain_and_clears_when_they_are_gone ... ok
-test orchestrator::service::seam_tests::a_conflicted_shared_tip_refuses_before_the_workspace_is_touched ... ok
+test orchestrator::restore::tests::record_finalisation_clears_merge_and_resolution_only ... ok
+test mcp::tests::reconcile_and_side_read_append_workspace_blocks ... ok
+test orchestrator::service::seam_tests::a_bound_record_repairs_against_its_directory_and_keeps_its_binding ... ok
 test orchestrator::service::seam_tests::a_command_reports_its_result_when_the_snapshot_fails ... ok
 test orchestrator::resolve::resolution_tests::publishing_begin_retries_the_same_merge_before_and_after_a_landed_upload ... ok
+test orchestrator::resolve::resolution_tests::finish_fails_while_conflicts_remain_and_clears_when_they_are_gone ... ok
+test orchestrator::service::seam_tests::a_conflicted_shared_tip_refuses_before_the_workspace_is_touched ... ok
 test orchestrator::service::seam_tests::a_failed_bound_create_deletes_the_branch_and_its_host_directory ... ok
-test orchestrator::service::seam_tests::a_command_clears_resolved_paths_from_the_workspace_block ... ok
 test orchestrator::service::seam_tests::a_failed_command_step_removes_the_branch_and_names_the_step ... ok
-test orchestrator::service::seam_tests::a_failed_create_removes_the_branch_it_made ... ok
 test orchestrator::service::seam_tests::a_host_that_cannot_run_a_sandbox_skips_instead_of_failing ... ok
-test orchestrator::service::seam_tests::a_divergence_records_pending_and_holds_the_branch ... ok
-test orchestrator::service::seam_tests::a_jj_repair_without_a_sandbox_workspace_reports_the_operation_log ... ok
-test orchestrator::service::seam_tests::a_mechanism_without_forwarding_reports_why ... ok
-test orchestrator::service::seam_tests::a_listed_project_may_run_its_setup_command ... ok
-test orchestrator::service::seam_tests::a_bound_record_repairs_against_its_directory_and_keeps_its_binding ... ok
 test orchestrator::service::seam_tests::a_command_snapshots_once_when_the_workspace_changed ... ok
+test orchestrator::service::seam_tests::a_failed_create_removes_the_branch_it_made ... ok
+test orchestrator::service::seam_tests::a_command_clears_resolved_paths_from_the_workspace_block ... ok
+test orchestrator::service::seam_tests::a_cross_tool_record_does_not_hide_a_current_tool_orphan ... ok
+test orchestrator::service::seam_tests::a_divergence_records_pending_and_holds_the_branch ... ok
+test orchestrator::service::seam_tests::a_mechanism_without_forwarding_reports_why ... ok
+test orchestrator::service::seam_tests::a_paused_sandbox_refuses_begin_resolution ... ok
 test orchestrator::service::seam_tests::a_missing_sandbox_is_repaired_on_the_next_command ... ok
+test orchestrator::service::seam_tests::a_listed_project_may_run_its_setup_command ... ok
 test orchestrator::service::seam_tests::a_paused_sandbox_refuses_exec_before_the_backend ... ok
 test orchestrator::service::seam_tests::a_project_setup_command_needs_permission ... ok
-test orchestrator::service::seam_tests::a_pending_repair_materialises_the_sandbox_branch ... ok
-test orchestrator::service::seam_tests::a_read_on_a_synced_sandbox_reads_no_workspace ... ok
 test orchestrator::service::seam_tests::a_record_from_another_backend_is_refused_with_both_names ... ok
-test compose::tests::open_existing_does_not_install_the_default_remote ... ok
+test orchestrator::service::seam_tests::a_pending_repair_materialises_the_sandbox_branch ... ok
+test compose::tests::create_list_and_delete_through_the_git_backend ... ok
 test orchestrator::service::seam_tests::a_record_from_another_project_is_refused_with_both_names ... ok
 test orchestrator::service::seam_tests::a_record_from_another_tool_is_listed_and_refused_directly ... ok
-test orchestrator::service::seam_tests::a_paused_sandbox_refuses_finish_and_abandon_but_answers_status ... ok
+test orchestrator::service::seam_tests::a_jj_repair_without_a_sandbox_workspace_reports_the_operation_log ... ok
+test orchestrator::service::seam_tests::a_read_on_a_synced_sandbox_reads_no_workspace ... ok
 test orchestrator::service::seam_tests::a_resolver_failure_leaves_no_branch ... ok
 test orchestrator::service::seam_tests::a_retried_delete_succeeds_when_both_halves_are_gone ... ok
-test orchestrator::service::seam_tests::a_repair_without_either_branch_is_unavailable ... ok
 test orchestrator::service::seam_tests::a_request_carries_only_the_selected_backends_steps ... ok
-test orchestrator::service::seam_tests::a_repair_without_a_sandbox_branch_uses_and_reports_the_shared_branch ... ok
-test orchestrator::service::seam_tests::a_repair_cannot_preserve_a_resolution_without_the_sandbox_branch ... ok
-test orchestrator::service::seam_tests::a_legacy_resolution_refuses_fallbacks_and_restore_allows_a_fresh_begin ... ok
-test orchestrator::service::seam_tests::a_side_read_without_a_base_names_it ... ok
+test orchestrator::reconcile::tests::replacement_handles_file_symlink_and_directory_type_changes ... ok
+test orchestrator::service::seam_tests::a_repair_without_either_branch_is_unavailable ... ok
 test orchestrator::service::seam_tests::a_side_read_returns_the_side_content ... ok
-test orchestrator::service::seam_tests::a_status_during_resolution_reports_the_sandbox_conflicts ... ok
+test orchestrator::service::seam_tests::a_repair_without_a_sandbox_branch_uses_and_reports_the_shared_branch ... ok
+test orchestrator::service::seam_tests::a_side_read_without_a_base_names_it ... ok
 test orchestrator::service::seam_tests::accepting_every_project_permits_its_setup_command ... ok
-test orchestrator::service::seam_tests::a_paused_sandbox_refuses_begin_resolution ... ok
+test orchestrator::service::seam_tests::a_status_during_resolution_reports_the_sandbox_conflicts ... ok
+test orchestrator::service::seam_tests::an_empty_conflict_side_is_content_not_an_absent_revision ... ok
 test orchestrator::service::seam_tests::an_unsupported_or_unaccepted_kind_never_reaches_the_backend ... ok
 test orchestrator::service::seam_tests::bound_is_refused_when_the_vcs_only_copies ... ok
-test orchestrator::service::seam_tests::an_empty_conflict_side_is_content_not_an_absent_revision ... ok
-test compose::tests::create_list_and_delete_through_the_git_backend ... ok
-test orchestrator::service::seam_tests::an_absent_sandbox_revision_is_reported_with_the_continuation ... ok
 test orchestrator::service::seam_tests::an_upload_reports_success_when_its_snapshot_fails ... ok
-test orchestrator::service::seam_tests::an_absent_jj_sandbox_is_reported_with_the_operation_log ... ok
-test orchestrator::service::seam_tests::consent_matches_the_hashed_project_namespace ... ok
-test orchestrator::service::seam_tests::create_asks_for_the_mask_and_records_the_binding ... ok
-test orchestrator::resolve::resolution_tests::finish_retries_from_reloaded_finishing_records_without_duplicate_advancement ... ok
-test orchestrator::service::seam_tests::create_refuses_when_no_binding_is_configured ... ok
+test orchestrator::service::seam_tests::an_absent_sandbox_revision_is_reported_with_the_continuation ... ok
+test orchestrator::service::seam_tests::a_paused_sandbox_refuses_finish_and_abandon_but_answers_status ... ok
 test orchestrator::service::seam_tests::bulk_pause_skips_a_record_owned_by_another_backend ... ok
-test orchestrator::service::seam_tests::an_open_resolution_survives_repair ... ok
-test orchestrator::service::seam_tests::delete_refuses_a_corrupt_record_without_ignore_invalid ... ok
-test orchestrator::service::seam_tests::create_persists_a_record_and_delete_removes_both_halves ... ok
+test orchestrator::service::seam_tests::create_asks_for_the_mask_and_records_the_binding ... ok
+test orchestrator::service::seam_tests::consent_matches_the_hashed_project_namespace ... ok
+test orchestrator::service::seam_tests::a_legacy_resolution_refuses_fallbacks_and_restore_allows_a_fresh_begin ... ok
+test orchestrator::service::seam_tests::an_absent_jj_sandbox_is_reported_with_the_operation_log ... ok
+test orchestrator::service::seam_tests::create_refuses_when_no_binding_is_configured ... ok
+test orchestrator::service::seam_tests::a_repair_cannot_preserve_a_resolution_without_the_sandbox_branch ... ok
 test orchestrator::service::seam_tests::create_records_prepare_and_materialise ... ok
-test orchestrator::service::seam_tests::delete_prunes_for_a_bound_record_even_when_it_is_not_remote ... ok
+test orchestrator::service::seam_tests::delete_refuses_a_corrupt_record_without_ignore_invalid ... ok
+test orchestrator::service::seam_tests::an_open_resolution_survives_repair ... ok
 test orchestrator::service::seam_tests::delete_and_pause_time_out_instead_of_interleaving_with_gated_exec ... ok
+test orchestrator::service::seam_tests::delete_prunes_for_a_bound_record_even_when_it_is_not_remote ... ok
+test orchestrator::service::seam_tests::a_bound_sandbox_hides_the_vcs_metadata_from_a_real_bubblewrap_sandbox ... ok
 test orchestrator::service::seam_tests::create_on_missing_holds_one_guard_and_repairs_only_once ... ok
-test orchestrator::service::seam_tests::bulk_pause_sorts_names_and_a_locked_name_does_not_block_the_rest ... ok
-test orchestrator::service::seam_tests::delete_refuses_a_running_sandbox_without_ignore_running ... ok
-test orchestrator::service::seam_tests::delete_reports_unused_guard_flags ... ok
+test orchestrator::service::seam_tests::create_persists_a_record_and_delete_removes_both_halves ... ok
 test orchestrator::service::seam_tests::deleting_removes_a_branch_that_lost_its_record ... ok
-test orchestrator::service::seam_tests::delete_refuses_a_staging_workspace_as_unmerged ... ok
+test orchestrator::service::seam_tests::delete_prunes_a_copied_jj_store_without_a_git_remote_fact ... ok
 test orchestrator::service::seam_tests::delete_refuses_unmerged_work_and_names_both_guards_when_running ... ok
+test orchestrator::service::seam_tests::delete_reports_unused_guard_flags ... ok
 test orchestrator::service::seam_tests::delete_waits_for_the_guard_for_current_corrupt_and_missing_records ... ok
-test orchestrator::service::seam_tests::observed_conflicts_diverge_reports_but_not_the_record_only_listing ... ok
-test orchestrator::reconcile::tests::replacement_handles_file_symlink_and_directory_type_changes ... ok
-test orchestrator::service::seam_tests::list_and_delete_do_not_need_a_configured_binding ... ok
-test orchestrator::service::seam_tests::list_carries_the_source_state_from_the_record ... ok
-test orchestrator::service::seam_tests::pause_and_resume_are_observable_through_the_orchestrator ... ok
 test orchestrator::service::seam_tests::exec_hold_is_observable_and_delete_waits_for_the_post_command_snapshot ... ok
+test orchestrator::service::seam_tests::delete_refuses_a_staging_workspace_as_unmerged ... ok
+test orchestrator::service::seam_tests::list_and_delete_do_not_need_a_configured_binding ... ok
+test orchestrator::service::seam_tests::observed_conflicts_diverge_reports_but_not_the_record_only_listing ... ok
+test orchestrator::service::seam_tests::delete_refuses_a_running_sandbox_without_ignore_running ... ok
+test orchestrator::service::seam_tests::pause_and_resume_are_observable_through_the_orchestrator ... ok
+test orchestrator::service::seam_tests::list_carries_the_source_state_from_the_record ... ok
 test orchestrator::service::seam_tests::list_pairs_records_and_branches_without_duplicates ... ok
-test orchestrator::service::seam_tests::restoring_a_paused_copied_sandbox_is_refused ... ok
-test orchestrator::service::seam_tests::restore_a_bound_sandbox_reports_every_result_field ... ok
+test orchestrator::service::seam_tests::bulk_pause_sorts_names_and_a_locked_name_does_not_block_the_rest ... ok
+test orchestrator::service::seam_tests::deleting_mid_resolution_leaves_no_record_and_no_branch ... ok
+test orchestrator::service::seam_tests::repair_refuses_a_pending_restore_before_side_effects ... ok
+test orchestrator::service::seam_tests::sandbox_name_aliases_share_the_canonical_lock ... ok
+test orchestrator::service::seam_tests::restore_refuses_a_diverged_sandbox_and_restores_with_the_flag ... ok
+test orchestrator::service::seam_tests::restore_retries_after_refs_landed_and_clears_the_journal ... ok
 test orchestrator::service::seam_tests::pause_and_resume_exclude_running_exec ... ok
 test orchestrator::service::seam_tests::restore_without_live_compute_restores_the_refs_and_defers_the_workspace ... ok
+test orchestrator::service::seam_tests::staging_mutations_share_the_sandbox_guard ... ok
 test orchestrator::service::seam_tests::workspace_errors_keep_their_path_and_conflict_class ... ok
 test orchestrator::source::tests::a_moved_history_only_advances_synced ... ok
-test orchestrator::service::seam_tests::restore_retries_after_a_partial_workspace_failure ... ok
-test orchestrator::service::seam_tests::restore_refuses_a_diverged_sandbox_and_restores_with_the_flag ... ok
 test orchestrator::source::tests::a_native_conflict_resolves_and_a_blocking_one_holds_the_snapshot ... ok
 test orchestrator::source::tests::a_pending_branch_holds_the_advance_and_keeps_snapshotting ... ok
 test orchestrator::source::tests::a_repair_materialises_in_every_state_without_a_held_merge ... ok
 test orchestrator::source::tests::a_synced_sandbox_proceeds_or_snapshots ... ok
 test orchestrator::source::tests::an_open_resolution_never_adopts_the_branch ... ok
 test orchestrator::source::tests::git_never_returns_merge_resolve_or_abort ... ok
+test orchestrator::service::seam_tests::restoring_a_paused_copied_sandbox_defers_its_workspace ... ok
 test orchestrator::source::tests::moved_content_is_adopted_only_when_the_workspace_is_clean ... ok
 test orchestrator::source::tests::the_tips_settle_synced_and_history_moved ... ok
 test orchestrator::source::tests::the_workspace_is_measured_against_the_sandbox_branch ... ok
-test orchestrator::service::seam_tests::source_status_reports_diverged_when_a_merge_is_held ... ok
 test orchestrator::staging::tests::sweep_applies_the_legacy_grace_period ... ok
-test orchestrator::service::seam_tests::restore_retries_after_refs_landed_and_clears_the_journal ... ok
 test orchestrator::staging::tests::allocation_sweeps_before_creating_staging ... ok
+test orchestrator::service::seam_tests::restore_a_bound_sandbox_reports_every_result_field ... ok
 test orchestrator::staging::tests::sweep_preserves_live_staging_and_removes_unlocked_entries ... ok
+test orchestrator::service::seam_tests::source_status_reports_diverged_when_a_merge_is_held ... ok
+test orchestrator::service::seam_tests::publishing_blocks_workspace_work_but_allows_restore_and_delete ... ok
+test orchestrator::resolve::resolution_tests::finish_retries_from_reloaded_finishing_records_without_duplicate_advancement ... ok
+test orchestrator::service::seam_tests::restore_retries_after_a_partial_workspace_failure ... ok
+test orchestrator::service::seam_tests::source_status_reports_resolving_and_the_workspace_block_does_too ... ok
 test process::tests::an_expired_deadline_terminates_and_reaps_the_command ... ok
+test process::tests::file_lock_acquisition_is_bounded_and_recovers ... ok
 test provision::kind::tests::a_command_step_parses ... ok
 test provision::kind::tests::a_devshell_step_parses ... ok
-test orchestrator::service::seam_tests::publishing_blocks_workspace_work_but_allows_restore_and_delete ... ok
 test provision::kind::tests::a_missing_installable_is_refused ... ok
 test provision::kind::tests::an_unknown_kind_is_refused ... ok
 test provision::kind::tests::an_unknown_setting_is_refused ... ok
@@ -594,18 +614,17 @@ test provision::kind::tests::two_devshell_steps_are_refused ... ok
 test provision::prepare::environment::tests::a_caller_value_is_not_contributed ... ok
 test provision::prepare::environment::tests::a_host_path_is_reported_not_granted ... ok
 test provision::prepare::environment::tests::the_diff_keeps_empty_variables_and_drops_shell_state ... ok
-test provision::prepare::environment::tests::an_exported_function_is_shell_state_not_a_variable ... ok
 test provision::prepare::tests::a_command_step_prepares_a_sandbox_action ... ok
+test provision::prepare::environment::tests::an_exported_function_is_shell_state_not_a_variable ... ok
 test provision::prepare::tests::a_devshell_check_reports_readiness_without_evaluating ... ok
 test provision::prepare::tests::a_dirty_tree_is_reported ... ok
-test provision::prepare::tests::a_missing_nix_is_reported ... ok
+test process::tests::a_stream_reaches_its_consumer_without_a_captured_stdout_copy ... ok
 test provision::prepare::tests::an_unrealised_devshell_is_refused_without_building_it ... ignored, requires nix and a nixpkgs input; run with --ignored
+test provision::prepare::tests::a_missing_nix_is_reported ... ok
 test provision::prepare::tests::an_unrealised_devshell_is_refused_before_print_dev_env ... ok
 test provision::prepare::tests::disabled_flakes_are_named ... ok
-test provision::prepare::tests::the_closure_is_sorted_and_deduplicated ... ok
-test provision::prepare::tests::the_whole_view_is_one_mount ... ok
 test provision::prepare::tests::this_repository_captures_and_closes_over_the_devshell ... ignored, requires nix and a valid devShell; run with --ignored
-test provision::resolve::tests::a_command_step_needs_no_contribution_support ... ok
+test process::tests::bounded_output_is_fully_drained_and_explicitly_capped ... ok
 test provision::resolve::tests::a_degraded_contribution_without_a_fallback_is_usable ... ok
 test provision::resolve::tests::a_degraded_or_unavailable_failure_gets_default_reason_and_remedy ... ok
 test provision::resolve::tests::a_devshell_step_needs_every_contribution_sort ... ok
@@ -613,343 +632,364 @@ test provision::resolve::tests::a_duplicate_identity_is_refused ... ok
 test provision::resolve::tests::a_fallback_makes_degradation_need_acceptance ... ok
 test provision::resolve::tests::a_missing_installable_is_misconfigured ... ok
 test provision::resolve::tests::a_sequence_resolves_in_order ... ok
-test provision::resolve::tests::an_unavailable_contribution_is_unsupported ... ok
-test provision::resolve::tests::an_unknown_identity_is_refused ... ok
-test provision::resolve::tests::an_unknown_kind_is_misconfigured ... ok
+test provision::prepare::tests::the_closure_is_sorted_and_deduplicated ... ok
+test provision::prepare::tests::the_whole_view_is_one_mount ... ok
+test provision::resolve::tests::a_command_step_needs_no_contribution_support ... ok
 test provision::resolve::tests::an_unlisted_backend_is_refused ... ok
 test provision::resolve::tests::resolve_each_reports_each_failure_without_failing_the_call ... ok
-test sandbox::contract::tests::a_bound_workspace_carries_the_mask_and_a_copied_one_does_not ... ok
-test provision::resolve::tests::two_devshell_steps_are_refused ... ok
-test sandbox::contract::tests::a_provisioning_display_names_the_backend_step_remedy_and_escaped_output ... ok
+test process::tests::a_running_captured_command_exceeds_its_budget ... ok
+test provision::resolve::tests::an_unavailable_contribution_is_unsupported ... ok
 test sandbox::contract::tests::a_provision_step_keeps_its_settings ... ok
-test sandbox::contract::tests::bound_workspace_masks_are_required_and_workspace_relative ... ok
+test sandbox::contract::tests::a_provisioning_display_names_the_backend_step_remedy_and_escaped_output ... ok
 test sandbox::contract::tests::an_inspection_carries_no_container_or_environment_value ... ok
+test sandbox::contract::tests::bound_workspace_masks_are_required_and_workspace_relative ... ok
 test sandbox::contract::tests::only_workspace_rooted_components_move ... ok
 test sandbox::contract::tests::only_workspace_variables_move_to_the_sandbox ... ok
 test sandbox::contract::tests::the_binding_round_trips_as_kebab_case ... ok
-test sandbox::environment::tests::a_host_path_is_reported_not_granted ... ok
-test sandbox::contract::tests::the_contract_is_object_safe ... ok
-test sandbox::environment::tests::a_legacy_provenance_without_steps_deserialises ... ok
+test provision::resolve::tests::an_unknown_kind_is_misconfigured ... ok
+test provision::resolve::tests::an_unknown_identity_is_refused ... ok
+test process::tests::cancelling_a_stream_kills_and_reaps_its_process_group ... ok
+test sandbox::contract::tests::a_bound_workspace_carries_the_mask_and_a_copied_one_does_not ... ok
+test provision::resolve::tests::two_devshell_steps_are_refused ... ok
 test sandbox::environment::tests::an_unchanged_environment_records_no_changes ... ok
 test sandbox::environment::tests::a_step_reports_its_identity_kind_and_variable_names_without_values ... ok
-test process::tests::a_stream_reaches_its_consumer_without_a_captured_stdout_copy ... ok
 test sandbox::environment::tests::provenance_reports_names_and_kinds_but_not_values ... ok
+test sandbox::contract::tests::the_contract_is_object_safe ... ok
 test sandbox::facets::tests::limits_default_to_unbounded ... ok
+test sandbox::facets::tests::one_object_is_both_the_contract_and_its_facet ... ok
 test sandbox::mapping::tests::a_provisioning_failure_names_its_step_and_kind ... ok
 test sandbox::mapping::tests::an_unavailable_mechanism_and_bad_configuration_have_their_own_classes ... ok
 test sandbox::mapping::tests::conflict_is_distinct_from_not_found ... ok
+test process::tests::an_unbounded_run_keeps_everything ... ok
 test sandbox::mapping::tests::denied_and_failed_are_separate_classes ... ok
-test sandbox::facets::tests::one_object_is_both_the_contract_and_its_facet ... ok
 test sandbox::mapping::tests::every_failure_has_its_own_class_name ... ok
 test sandbox::mapping::tests::every_provisioning_class_maps_to_the_contract_classes ... ok
-test process::tests::an_unbounded_run_keeps_everything ... ok
 test sandbox::mapping::tests::lock_timeout_is_a_retryable_conflict ... ok
-test sandbox::mapping::tests::not_found_is_a_usage_error_for_the_caller ... ok
 test sandbox::mapping::tests::unsupported_names_operation_reason_and_remedy ... ok
 test sandbox::report::tests::a_degraded_check_carries_its_fallback_and_its_limits ... ok
-test process::tests::bounded_output_is_fully_drained_and_explicitly_capped ... ok
 test sandbox::report::tests::capability_is_structured ... ok
 test sandbox::report::tests::egress_serialises_as_three_distinct_states_and_no_boolean ... ok
 test sandbox::report::tests::readiness_reports_the_worst_check ... ok
 test testing::tests::a_backend_reports_the_sorts_it_was_given ... ok
-test testing::tests::an_absent_facet_is_reported_structurally ... ok
-test testing::tests::an_empty_bound_mask_is_refused_before_create ... ok
-test testing::tests::a_recorded_request_carries_only_its_own_steps ... ok
-test process::tests::cancelling_a_stream_kills_and_reaps_its_process_group ... ok
+test sandbox::mapping::tests::not_found_is_a_usage_error_for_the_caller ... ok
 test testing::tests::a_failed_create_leaves_no_record ... ok
+test testing::tests::an_empty_bound_mask_is_refused_before_create ... ok
+test testing::tests::an_absent_facet_is_reported_structurally ... ok
+test testing::tests::a_recorded_request_carries_only_its_own_steps ... ok
 test testing::tests::contributions_reach_the_backend_at_their_step ... ok
-test testing::tests::record_child_helper ... ok
-test testing::tests::the_test_backend_records_an_empty_sequence ... ok
 test testing::tests::exec_applies_the_recorded_environment ... ok
+test testing::tests::the_test_backend_records_an_empty_sequence ... ok
 test testing::tests::the_test_backend_records_the_request_verbatim ... ok
-test testing::tests::the_test_backend_honours_the_lifecycle_facet ... ok
 test testing::tests::the_test_backend_reports_no_contributions ... ok
+test sandbox::environment::tests::a_host_path_is_reported_not_granted ... ok
+test sandbox::environment::tests::a_legacy_provenance_without_steps_deserialises ... ok
+test testing::tests::record_child_helper ... ok
 test testing::vcs::tests::configured_sandboxes_are_returned ... ok
 test testing::vcs::tests::materialise_and_snapshot_are_recorded ... ok
-test testing::vcs::tests::prepare_records_the_call_and_returns_a_branch ... ok
+test testing::tests::the_test_backend_honours_the_lifecycle_facet ... ok
 test testing::vcs::tests::prepare_can_report_exists_or_not_found ... ok
+test orchestrator::service::seam_tests::sandbox_reconcile_actions_follow_the_source_state ... ok
+test testing::vcs::tests::prepare_records_the_call_and_returns_a_branch ... ok
 test testing::vcs::tests::default_bound_roots_are_unique_and_removed_on_drop ... ok
 test vcs::contract::tests::a_backend_error_keeps_its_message ... ok
-test testing::tests::the_test_backend_conforms ... ok
-test vcs::contract::tests::the_trait_is_object_safe_and_shared ... ok
-test vcs::config::tests::replacement_removes_a_rejected_candidate ... ok
 test testing::vcs::tests::snapshot_revisions_derive_from_content_and_parent ... ok
 test vcs::contract::tests::workspace_addresses_a_branch_without_a_backend ... ok
+test vcs::config::tests::replacement_removes_a_rejected_candidate ... ok
 test vcs::git::config::tests::an_absent_mode_stays_unset ... ok
-test vcs::config::tests::replacement_serialises_validation_and_rechecks_under_the_lock ... ok
+test vcs::contract::tests::the_trait_is_object_safe_and_shared ... ok
 test vcs::git::config::tests::an_unknown_binding_is_refused_naming_the_values ... ok
+test vcs::git::config::tests::the_config_string_parses ... ok
 test vcs::git::config::tests::an_unknown_key_is_refused ... ok
 test vcs::git::config::tests::the_binding_parses_and_an_absent_one_is_none ... ok
-test vcs::git::config::tests::the_config_string_parses ... ok
-test vcs::git::path::tests::data_dir_is_absolute ... ok
 test vcs::git::config::tests::the_snapshot_mode_parses ... ok
+test testing::tests::the_test_backend_conforms ... ok
+test vcs::git::path::tests::data_dir_is_absolute ... ok
 test vcs::git::path::tests::platform_resolves_to_known_base ... ok
 test vcs::git::path::tests::resolve_path_includes_vcs_git ... ok
-test vcs::git::path::tests::resolve_path_uses_slug ... ok
-
+test vcs::git::path::tests::resolve_path_uses_slug ...
 running 1 test
+ok
 test testing::tests::record_child_helper ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 823 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 848 filtered out; finished in 0.00s
 
+test vcs::config::tests::replacement_serialises_validation_and_rechecks_under_the_lock ... ok
 test testing::tests::a_record_is_readable_in_another_process ... ok
-test orchestrator::service::seam_tests::source_status_reports_resolving_and_the_workspace_block_does_too ... ok
 test vcs::git::config::tests::an_invalid_config_is_refused ... ok
-test orchestrator::service::seam_tests::sandbox_reconcile_actions_follow_the_source_state ... ok
-test orchestrator::service::seam_tests::deleting_mid_resolution_leaves_no_record_and_no_branch ... ok
-test vcs::git::config::tests::a_config_string_is_applied_and_replaced ... ok
-Preparing worktree (checking out 'litterbox/example')
-test orchestrator::service::seam_tests::a_bound_sandbox_hides_the_vcs_metadata_from_a_real_bubblewrap_sandbox ... ok
-HEAD is now at bd779cb base
 test orchestrator::service::seam_tests::the_source_state_matrix_covers_list_commands_pause_resume_status_create_and_delete ... ok
+test process::tests::a_running_stream_and_its_descendant_exceed_the_stream_budget ... ok
+test vcs::git::config::tests::a_config_string_is_applied_and_replaced ... ok
+test orchestrator::service::seam_tests::a_git_divergence_resolves_through_the_surface ... ok
+Preparing worktree (checking out 'litterbox/example')
+HEAD is now at 9145236 base
 test vcs::git::reconcile_tests::a_branch_checked_out_in_a_worktree_refuses_restore ... ok
 test vcs::git::refs::tests::a_branch_without_the_prefix_is_still_addressed ... ok
 test vcs::git::refs::tests::the_refs_keep_the_litterbox_prefix ... ok
+test vcs::git::reconcile_tests::a_marker_file_with_a_colon_in_its_name_is_reported ... ok
 test vcs::git::remote::tests::install_remote_adds_litterbox_remote ... ok
 test vcs::git::remote::tests::install_remote_carries_the_sandbox_branch_refspec ... ok
+test vcs::git::reconcile_tests::a_marker_file_reports_a_base_when_the_path_is_in_the_base ... ok
 test vcs::git::remote::tests::install_remote_errors_on_conflicting_url ... ok
 test vcs::git::remote::tests::install_remote_in_accepts_another_name ... ok
 test vcs::git::remote::tests::install_remote_is_idempotent ... ok
-test orchestrator::service::seam_tests::a_git_divergence_resolves_through_the_surface ... ok
-test vcs::git::remote::tests::install_remote_repoints_a_store_left_by_the_other_tool ... ok
 test vcs::git::remote::tests::remove_remote_noop_when_missing ... ok
-test vcs::git::remote::tests::remove_remote_removes_litterbox ... ok
+test vcs::git::remote::tests::install_remote_repoints_a_store_left_by_the_other_tool ... ok
 test vcs::git::scm::tests::a_missing_git_object_lists_every_searched_repository ... ok
+test vcs::git::remote::tests::remove_remote_removes_litterbox ... ok
 test vcs::git::scm::tests::archive_contains_tracked_files_only ... ok
-test vcs::git::reconcile_tests::a_marker_file_with_a_colon_in_its_name_is_reported ... ok
-test vcs::git::scm::tests::a_marker_tree_reports_its_regions ... ok
+HEAD is now at 1b03c8d incorrect parents
+test vcs::git::reconcile_tests::the_report_finds_the_conflict_with_the_recorded_base ... ok
 test vcs::git::scm::tests::commit_snapshot_atomic_backup_prevents_corruption ... ok
-test vcs::git::scm::tests::commit_snapshot_from_staging_creates_commit_on_snapshot_branch ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_chains_commits ... ok
-test vcs::git::scm::tests::commit_snapshot_from_staging_does_not_nest_under_staging_path ... ok
-test vcs::git::scm::tests::commit_snapshot_from_staging_does_not_touch_working_tree ... ok
+HEAD is now at b11a769 incorrect parents
+test vcs::git::scm::tests::a_marker_tree_reports_its_regions ... ok
+test vcs::git::reconcile_tests::discard_removes_the_worktree_and_leaves_the_branch ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_creates_commit_on_snapshot_branch ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_does_not_touch_index ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_handles_subdirectories ... ok
+test vcs::git::reconcile_tests::staging_leaves_a_conflicted_worktree_and_the_checkout_alone ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_does_not_nest_under_staging_path ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_preserves_executable_bit ... ok
-test vcs::git::scm::tests::commit_snapshot_from_staging_returns_none_for_no_changes ... ok
-test vcs::git::scm::tests::commit_snapshot_from_staging_honours_nested_gitignore ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_does_not_touch_working_tree ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_skips_git_directory ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_stores_symlinks_as_links ... ok
-test vcs::git::reconcile_tests::a_marker_file_reports_a_base_when_the_path_is_in_the_base ... ok
+test vcs::git::reconcile_tests::finish_refuses_an_incorrect_first_parent ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_returns_none_for_no_changes ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_keeps_tracked_ignored_files ... ok
-test vcs::git::reconcile_tests::the_report_finds_the_conflict_with_the_recorded_base ... ok
+test vcs::git::reconcile_tests::finish_refuses_a_clean_worktree_with_an_unfinished_merge ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_honours_nested_gitignore ... ok
+test vcs::git::reconcile_tests::finish_refuses_an_incorrect_second_parent ... ok
 test vcs::git::scm::tests::commit_snapshot_from_staging_with_empty_directory ... ok
-test vcs::git::scm::tests::commit_snapshot_from_staging_skips_ignored_paths ... ok
-test vcs::git::scm::tests::commit_snapshot_from_staging_takes_its_rules_from_the_sandbox_in_remote_mode ... ok
-test vcs::git::scm::tests::create_branch_creates_litterbox_branch ... ok
-test vcs::git::scm::tests::concurrent_snapshots_all_land_on_the_branch ... ok
 test vcs::git::scm::tests::delete_branch_missing_returns_not_found ... ok
 test vcs::git::scm::tests::create_branch_rejects_duplicates ... ok
 test vcs::git::scm::tests::delete_branch_removes_branch ... ok
-test vcs::git::reconcile_tests::discard_removes_the_worktree_and_leaves_the_branch ... ok
-HEAD is now at f0e34dd incorrect parents
-test vcs::git::scm::tests::commit_snapshot_from_staging_tracks_what_the_snapshot_parent_records ... ok
-test vcs::git::reconcile_tests::a_clean_merge_is_staged_and_finished_with_both_parents ... ok
-HEAD is now at d40fb04 incorrect parents
-test vcs::git::scm::tests::snapshot_commits_into_the_repository_that_holds_the_branch ... ok
-test vcs::git::store::tests::destroy_bare_noop_when_missing ... ok
-test vcs::git::store::tests::clone_bare_sets_depth_option ... ok
+test vcs::git::scm::tests::concurrent_snapshots_all_land_on_the_branch ... ok
 test vcs::git::scm::tests::prepare_uses_the_host_head_when_the_store_is_behind ... ok
-test vcs::git::store::tests::resolve_path_default_slug_basename ... ok
-test vcs::git::store::tests::resolve_path_is_absolute ... ok
-test vcs::git::store::tests::resolve_path_returns_platform_path ... ok
-test vcs::git::reconcile_tests::staging_leaves_a_conflicted_worktree_and_the_checkout_alone ... ok
-test vcs::git::reconcile_tests::finish_refuses_a_clean_worktree_with_an_unfinished_merge ... ok
-test vcs::git::vcs_tests::a_blob_reads_one_path_from_one_tree ... ok
+test vcs::git::scm::tests::create_branch_creates_litterbox_branch ... ok
 test vcs::git::store::tests::clone_bare_creates_bare_repo ... ok
 test vcs::git::store::tests::clone_bare_self_heals_corrupt_repo ... ok
+test vcs::git::scm::tests::snapshot_commits_into_the_repository_that_holds_the_branch ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_skips_ignored_paths ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_tracks_what_the_snapshot_parent_records ... ok
+test vcs::git::scm::tests::commit_snapshot_from_staging_takes_its_rules_from_the_sandbox_in_remote_mode ... ok
+test vcs::git::store::tests::destroy_bare_noop_when_missing ... ok
+test vcs::git::store::tests::resolve_path_default_slug_basename ... ok
+test vcs::git::store::tests::resolve_path_is_absolute ... ok
+test vcs::git::vcs_tests::a_blob_reads_one_path_from_one_tree ... ok
+test vcs::git::store::tests::clone_bare_sets_depth_option ... ok
 test vcs::git::vcs_tests::a_configured_store_slug_gives_the_backend_a_state_path ... ok
-test vcs::git::store::tests::clone_bare_skips_existing_path ... ok
-test vcs::git::vcs_tests::a_missing_commit_in_the_reflog_is_skipped ... ok
+test vcs::git::store::tests::resolve_path_returns_platform_path ... ok
 test vcs::git::store::tests::destroy_bare_removes_directory ... ok
-test vcs::git::reconcile_tests::finish_lands_the_merge_and_removes_the_worktree ... ok
+test vcs::git::vcs_tests::a_missing_commit_in_the_reflog_is_skipped ... ok
+test vcs::git::vcs_tests::a_snapshot_that_moves_nothing_reports_the_sandbox_tip ... ok
 test vcs::git::vcs_tests::conflict_sides_read_each_side_of_a_merge ... ok
 test vcs::git::vcs_tests::delete_removes_the_branch_and_the_bookkeeping_refs ... ok
+test vcs::git::store::tests::clone_bare_skips_existing_path ... ok
 test vcs::git::vcs_tests::ancestry_answers_for_equal_and_descendant_revisions ... ok
-test vcs::git::scm::tests::snapshot_filter_uses_the_workspace_branch_not_the_last_snapshot_ref ... ok
-test vcs::git::vcs_tests::a_snapshot_that_moves_nothing_reports_the_sandbox_tip ... ok
-test vcs::git::vcs_tests::git_cannot_bind_a_host_directory ... ok
-test vcs::git::vcs_tests::delete_resolves_the_branch_and_a_missing_branch_is_not_found ... ok
 test vcs::git::store::tests::remote_mode_operations_use_bare_clone_not_host ... ok
+test vcs::git::reconcile_tests::a_clean_merge_is_staged_and_finished_with_both_parents ... ok
 test vcs::git::vcs_tests::ensure_refs_recreates_a_legacy_records_bookkeeping_refs ... ok
-test vcs::git::reconcile_tests::finish_refuses_an_incorrect_first_parent ... ok
+test vcs::git::vcs_tests::delete_resolves_the_branch_and_a_missing_branch_is_not_found ... ok
+test vcs::git::vcs_tests::git_cannot_bind_a_host_directory ... ok
 test vcs::git::vcs_tests::prepare_creates_the_branch_and_the_bookkeeping_refs ... ok
-test vcs::git::vcs_tests::preparing_an_existing_branch_reports_exists ... ok
+test vcs::git::store::tests::self_heal_destroys_corrupt_repo ... ok
+test vcs::git::vcs_tests::the_backend_reports_its_conflict_model_and_binding ... ok
 test vcs::git::vcs_tests::history_lists_the_branch_reflog_newest_first ... ok
 test vcs::git_common::error::tests::the_boundary_keeps_the_git_message ... ok
-test vcs::git::store::tests::self_heal_destroys_corrupt_repo ... ok
-test vcs::jj::clone::tests::the_paths_are_keyed_by_slug_and_sandbox ... ok
+test vcs::git::vcs_tests::preparing_an_existing_branch_reports_exists ... ok
+test vcs::git::vcs_tests::the_unimplemented_surface_returns_the_neutral_error ... ok
+test vcs::git::vcs_tests::prepare_materialise_snapshot_and_tip_round_trip ... ok
 test vcs::jj::config::tests::a_snapshot_mode_is_refused ... ok
 test vcs::jj::config::tests::an_unknown_key_is_refused ... ok
-test vcs::git::vcs_tests::the_unimplemented_surface_returns_the_neutral_error ... ok
-test vcs::jj::config::tests::the_binding_parses_and_an_absent_one_is_none ... ok
+test vcs::git::scm::tests::snapshot_filter_uses_the_workspace_branch_not_the_last_snapshot_ref ... ok
+test vcs::git::vcs_tests::tree_and_observe_agree_on_the_staged_content ... ok
 test vcs::jj::config::tests::the_config_string_parses ... ok
-test vcs::git::vcs_tests::the_backend_reports_its_conflict_model_and_binding ... ok
+test vcs::jj::clone::tests::the_paths_are_keyed_by_slug_and_sandbox ... ok
+test vcs::jj::ops::tests::probe_reports_missing_unusable_old_and_malformed_jj_versions ... ok
+test vcs::git_common::archive::tests::an_unknown_reference_is_an_archive_error ... ok
+test vcs::git_common::archive::tests::an_archive_round_trips_through_unpack ... ok
+test vcs::jj::config::tests::the_binding_parses_and_an_absent_one_is_none ... ok
 test vcs::jj::ops::tests::the_side_count_parses ... ok
 test vcs::jj::ops::tests::the_version_parses ... ok
 test vcs::jj::ops::tests::truncated_structured_output_is_rejected ... ok
-test vcs::git_common::archive::tests::an_unknown_reference_is_an_archive_error ... ok
-test vcs::git::vcs_tests::prepare_materialise_snapshot_and_tip_round_trip ... ok
-test vcs::git::reconcile_tests::finish_refuses_an_incorrect_second_parent ... ok
-test vcs::git_common::archive::tests::an_archive_round_trips_through_unpack ... ok
-test vcs::git::vcs_tests::tree_and_observe_agree_on_the_staged_content ... ok
 test vcs::git::vcs_tests::restore_adds_one_forward_commit ... ok
-Initialized repo in "."
+test vcs::git::reconcile_tests::finish_lands_the_merge_and_removes_the_worktree ... ok
 test vcs::git::vcs_tests::resolve_begin_writes_a_conflicted_merge ... ok
-Working copy  (@) now at: ppvkqmou 40ef3533 base
+Initialized repo in "."
+Working copy  (@) now at: ursnroyl b45b872c base
 Parent commit (@-)      : zzzzzzzz 00000000 (empty) (no description set)
 test vcs::jj::clone::tests::the_initial_clone_lock_is_a_held_sibling ... ok
-Working copy  (@) now at: ryznrztl a1f4bc89 (empty) theirs
-Parent commit (@-)      : ppvkqmou 40ef3533 base
+Working copy  (@) now at: xqwztyyv 520de531 (empty) theirs
+Parent commit (@-)      : ursnroyl b45b872c base
 test vcs::jj::clone::tests::the_clone_is_created_once_and_reused ... ok
-Working copy  (@) now at: oklzzolo d6023731 (empty) ours
-Parent commit (@-)      : ppvkqmou 40ef3533 base
-Added 0 files, modified 1 files, removed 0 files
 test vcs::jj::ops::tests::facts_come_from_the_clone ... ok
-Working copy  (@) now at: pxwumsyw d1a39a41 (conflict) (empty) merge
-Parent commit (@-)      : ryznrztl 301cc1de theirs
-Parent commit (@-)      : oklzzolo 32f00035 ours
+Working copy  (@) now at: urloltmw 4ed65f05 (empty) ours
+Parent commit (@-)      : ursnroyl b45b872c base
+Added 0 files, modified 1 files, removed 0 files
+Working copy  (@) now at: opyopsnn 8fb89af9 (conflict) (empty) merge
+Parent commit (@-)      : xqwztyyv 449030df theirs
+Parent commit (@-)      : urloltmw 59642149 ours
 Added 0 files, modified 1 files, removed 0 files
 Warning: There are unresolved conflicts at these paths:
 file.txt    2-sided conflict
-test vcs::jj::ops::tests::a_conflicted_revision_reports_its_sides_and_regions ... ok
 test vcs::jj::tests::an_invalid_config_is_refused_when_the_clone_is_prepared ... ok
-test vcs::jj::tests::a_blob_reads_one_path_from_one_tree ... ok
-Working copy  (@) now at: xnxmszns c9b2dfbd (empty) candidate
-Parent commit (@-)      : yuvkvkur 2bd5949d litterbox/demo main | init
-Working copy  (@) now at: ynqotnox d61ec3cf (empty) base
-Parent commit (@-)      : yuvkvkur 2bd5949d litterbox/demo main | init
-test vcs::jj::tests::copying_replaces_destination_symlinks_without_following_them ... ok
+test vcs::jj::ops::tests::a_conflicted_revision_reports_its_sides_and_regions ... ok
+Working copy  (@) now at: tkomlyxz 737daf51 (empty) candidate
+Parent commit (@-)      : srkwtxtr 3e4a27c8 litterbox/demo main | init
 test vcs::jj::tests::a_missing_workspace_is_restored_at_the_saved_revision ... ok
-Working copy  (@) now at: pwukzqqm 924844b4 (empty) ours
-Parent commit (@-)      : ynqotnox d61ec3cf (empty) base
-Working copy  (@) now at: zqtklvzu 52c91bed (empty) external
-Parent commit (@-)      : yuvkvkur 2bd5949d litterbox/demo main | init
+test vcs::jj::tests::a_blob_reads_one_path_from_one_tree ... ok
+Working copy  (@) now at: nxlkmxsz 562eea5f (empty) external
+Parent commit (@-)      : srkwtxtr 3e4a27c8 litterbox/demo main | init
 Added 0 files, modified 0 files, removed 1 files
+Working copy  (@) now at: zktmusvr db402703 (empty) base
+Parent commit (@-)      : srkwtxtr 3e4a27c8 litterbox/demo main | init
+Working copy  (@) now at: kmvowvou 8e315bfd (empty) ours
+Parent commit (@-)      : zktmusvr db402703 (empty) base
+test vcs::jj::tests::a_tracked_ignored_file_keeps_a_bound_workspace_clean ... ok
+test vcs::jj::tests::copying_replaces_destination_symlinks_without_following_them ... ok
+test vcs::jj::tests::advance_returns_raced_when_the_shared_ref_moves ... ok
+Working copy  (@) now at: ruwksnzy caf08d1a (empty) theirs
+Parent commit (@-)      : zktmusvr db402703 (empty) base
+Added 0 files, modified 0 files, removed 1 files
+Working copy  (@) now at: llsvwyyu fdf3923a (empty) candidate
+Parent commit (@-)      : srkwtxtr 3e4a27c8 litterbox/demo main | init
+test vcs::jj::tests::a_sandbox_is_listed_exposed_deleted_and_pruned ... ok
 test vcs::jj::tests::expose_refuses_a_remote_that_is_not_litterboxs ... ok
-Working copy  (@) now at: suxurnyq af47daef (empty) theirs
-Parent commit (@-)      : ynqotnox d61ec3cf (empty) base
-Added 0 files, modified 0 files, removed 1 files
-Working copy  (@) now at: nmnytlmr 035646c7test vcs::jj::tests::a_sandbox_is_listed_exposed_deleted_and_pruned ... ok
- (conflict) (empty) merge
-Parent commit (@-)      : pwukzqqm 2f79eb55 ours
-Parent commit (@-)      : suxurnyq 70fc3e22 theirs
+test vcs::jj::tests::expose_repoints_a_remote_left_by_the_other_tool ... ok
+Working copy  (@) now at: wvwkspty 878f525d (conflict) (empty) merge
+Parent commit (@-)      : kmvowvou cca58dac ours
+Parent commit (@-)      : ruwksnzy 3002f6ec theirs
 Added 0 files, modified 1 files, removed 0 files
 Warning: There are unresolved conflicts at these paths:
 added.txt    2-sided conflict
-test vcs::jj::tests::a_tracked_ignored_file_keeps_a_bound_workspace_clean ... ok
-test vcs::jj::tests::expose_repoints_a_remote_left_by_the_other_tool ... ok
-test vcs::jj::tests::advance_returns_raced_when_the_shared_ref_moves ... ok
-Working copy  (@) now at: zlprmpts ae9aa81d base
-Parent commit (@-)      : yuvkvkur 2bd5949d litterbox/demo main | init
-test vcs::jj::tests::concurrent_config_opens_validate_one_replacement ... ok
-Working copy  (@) now at: zrvkpoxr 337f0128 base
-Parent commit (@-)      : kuwqzvrk 68636534 litterbox/demo main | init
-Working copy  (@) now at: xuwxzrqo 932d9abb (empty) theirs
-Parent commit (@-)      : zlprmpts ae9aa81d base
-Working copy  (@) now at: qutvswox 706ddf08 base
-Parent commit (@-)      : kuwqzvrk 68636534 litterbox/demo main | init
-Working copy  (@) now at: rkrqsnrn 4b4b32bd (empty) theirs
-Parent commit (@-)      : zrvkpoxr 337f0128 base
-test vcs::jj::tests::an_add_add_conflict_reports_no_base ... ok
-test vcs::jj::tests::raw_paths_preserve_exotic_bytes ... ok
-Working copy  (@) now at: ywllnpzt 999a0627 (empty) theirs
-Parent commit (@-)      : qutvswox 706ddf08 base
-Working copy  (@) now at: lqkyvotn a0aadd4f (empty) ours
-Parent commit (@-)      : zlprmpts ae9aa81d base
-Added 0 files, modified 1 files, removed 0 files
 test vcs::jj::tests::a_sandbox_prepares_snapshots_and_advances ... ok
-Working copy  (@) now at: lqkkuntp a4802ec7 (empty) ours
-Parent commit (@-)      : zrvkpoxr 337f0128 base
+Working copy  (@) now at: wsmzwsqt 5ff09cfb base
+Parent commit (@-)      : slkuvnxl 3fa5c3da litterbox/demo main | init
+test vcs::jj::tests::an_add_add_conflict_reports_no_base ... ok
+test vcs::jj::tests::concurrent_config_opens_validate_one_replacement ... ok
+Working copy  (@) now at: tsqkmnnr a609cb2f base
+Parent commit (@-)      : slkuvnxl 3fa5c3da litterbox/demo main | init
+Working copy  (@) now at: xourkwnm 50ba6893 base
+Parent commit (@-)      : slkuvnxl 3fa5c3da litterbox/demo main | init
+Working copy  (@) now at: wqpqpvuz 4ba10c36 (empty) theirs
+Parent commit (@-)      : xourkwnm 50ba6893 base
+Working copy  (@) now at: vxnnzpkk 32260d2e (empty) theirs
+Parent commit (@-)      : wsmzwsqt 5ff09cfb base
+Working copy  (@) now at: kkxxvlvo dc7f2eb3 (empty) theirs
+Parent commit (@-)      : tsqkmnnr a609cb2f base
+Working copy  (@) now at: rysyzxro a41331e6 (empty) ours
+Parent commit (@-)      : xourkwnm 50ba6893 base
 Added 0 files, modified 1 files, removed 0 files
-Working copy  (@) now at: txnkvprs 3c35eb10 (empty) ours
-Parent commit (@-)      : qutvswox 706ddf08 base
+Working copy  (@) now at: okwvwzxk 3cdee5d5 (empty) ours
+Parent commit (@-)      : wsmzwsqt 5ff09cfb base
 Added 0 files, modified 1 files, removed 0 files
-Working copy  (@) now at: pmmxwuwq adbdcfb1 (conflict) (empty) merge
-Parent commit (@-)      : lqkyvotn 920b6bb7 ours
-Parent commit (@-)      : xuwxzrqo 07996de8 theirs
-Added 0 files, modified 1 files, removed 0 files
-Warning: There are unresolved conflicts at these paths:
-file.txt    2-sided conflict
-Working copy  (@) now at: nuusttor 2eb50c06 (conflict) (empty) merge
-Parent commit (@-)      : lqkkuntp 0758cf41 ours
-Parent commit (@-)      : rkrqsnrn e6e5c63a theirs
-Added 0 files, modified 1 files, removed 0 files
-Warning: There are unresolved conflicts at these paths:
-file.txt    2-sided conflict
+test vcs::jj::tests::a_snapshot_never_rewrites_the_published_revision ... ok
 test vcs::jj::tests::ensure_refs_migrates_the_saved_ref_from_the_working_copy ... ok
-Working copy  (@) now at: llltyvqt 578ac17e (conflict) (empty) merge
-Parent commit (@-)      : txnkvprs 4e43dd48 ours
-Parent commit (@-)      : ywllnpzt 145f3895 theirs
+test vcs::jj::tests::raw_paths_preserve_exotic_bytes ... ok
+Working copy  (@) now at: nsusumnx a91576d4 (empty) ours
+Parent commit (@-)      : tsqkmnnr a609cb2f base
+Added 0 files, modified 1 files, removed 0 files
+Working copy  (@) now at: ssvulznv a8215e50 (empty) candidate
+Parent commit (@-)      : slkuvnxl 3fa5c3da litterbox/demo main | init
+Working copy  (@) now at: rzprwysm 796d236e (conflict) (empty) merge
+Parent commit (@-)      : rysyzxro bf88d147 ours
+Parent commit (@-)      : wqpqpvuz 6265ec95 theirs
 Added 0 files, modified 1 files, removed 0 files
 Warning: There are unresolved conflicts at these paths:
 file.txt    2-sided conflict
-test orchestrator::service::seam_tests::a_bound_sandbox_hides_the_vcs_metadata_inside_a_real_docker_container ... ok
+Working copy  (@) now at: mxsttxun 7de3dad9 (conflict) (empty) merge
+Parent commit (@-)      : okwvwzxk 7923e75f ours
+Parent commit (@-)      : vxnnzpkk fd59662d theirs
+Added 0 files, modified 1 files, removed 0 files
+Warning: There are unresolved conflicts at these paths:
+file.txt    2-sided conflict
+Working copy  (@) now at: wxsqpxtr ba282afd (conflict) (empty) merge
+Parent commit (@-)      : nsusumnx 0287330b ours
+Parent commit (@-)      : kkxxvlvo 86c9ee82 theirs
+Added 0 files, modified 1 files, removed 0 files
+Warning: There are unresolved conflicts at these paths:
+file.txt    2-sided conflict
+Working copy  (@) now at: orpwsvlt 155b39d6 (empty) candidate
+Parent commit (@-)      : sqvvxlpx 2024ae91 litterbox/demo main | init
 test vcs::jj::tests::conflicts_propagates_base_path_lookup_failure ... ok
 test vcs::jj::tests::conflicts_propagates_side_lookup_failure ... ok
-Working copy  (@) now at: umxrmulu fc595fcb (empty) candidate
-Parent commit (@-)      : kuwqzvrk 68636534 litterbox/demo main | init
-test vcs::jj::tests::observing_a_bound_workspace_does_not_snapshot_pending_edits ... ok
-test vcs::jj::tests::a_snapshot_never_rewrites_the_published_revision ... ok
-Working copy  (@) now at: mxppuqwl 1c3f6c37 (empty) candidate
-Parent commit (@-)      : kuwqzvrk 68636534 litterbox/demo main | init
 test vcs::jj::tests::conflicts_report_their_sides_and_regions ... ok
-Working copy  (@) now at: rzxtttuv fd3dfa51 base
-Parent commit (@-)      : mlwknmys 96b2a4e3 litterbox/demo main | init
-Working copy  (@) now at: tklmtorw 9d881264 (empty) one
-Parent commit (@-)      : kuwqzvrk 68636534 litterbox/demo litterbox/other main | init
 test vcs::jj::tests::failed_import_is_retried_by_ensure_refs ... ok
-Working copy  (@) now at: utvzzvyr 52e429a1 (empty) ours
-Parent commit (@-)      : rzxtttuv fd3dfa51 base
-Working copy  (@) now at: nzmlolyn 06658332 (empty) two
-Parent commit (@-)      : tklmtorw 9d881264 (empty) one
-Working copy  (@) now at: qosqwxvs b281decf (empty) one
-Parent commit (@-)      : mlwknmys 96b2a4e3 litterbox/demo main | init
-Working copy  (@) now at: uvprymou 8d829ef8 (empty) external
-Parent commit (@-)      : kuwqzvrk 68636534 litterbox/demo main | init
-Working copy  (@) now at: oryyyoym 1b668f08 (empty) theirs
-Parent commit (@-)      : rzxtttuv fd3dfa51 base
-Added 0 files, modified 1 files, removed 0 files
-Working copy  (@) now at: qxrvzsmk 021826b7 base
-Parent commit (@-)      : mlwknmys 96b2a4e3 litterbox/demo main | init
-test vcs::jj::tests::restore_preflight_leaves_dirty_work_to_the_orchestrator ... ok
+test vcs::jj::tests::observing_a_bound_workspace_does_not_snapshot_pending_edits ... ok
+Working copy  (@) now at: yoykvkvn 96d048da (empty) one
+Parent commit (@-)      : sqvvxlpx 2024ae91 litterbox/demo litterbox/other main | init
+Working copy  (@) now at: nqzquzmn 58acefb5 (empty) candidate
+Parent commit (@-)      : sqvvxlpx 2024ae91 litterbox/demo main | init
+Working copy  (@) now at: vkmppols ca2ea5ee (empty) two
+Parent commit (@-)      : yoykvkvn 96d048da (empty) one
+Working copy  (@) now at: rxlunytk 22db7972 (empty) external
+Parent commit (@-)      : slkuvnxl 3fa5c3da litterbox/demo main | init
+Working copy  (@) now at: nwktouuo b9006009 base
+Parent commit (@-)      : lnztqxpl dfbf5e3b litterbox/demo main | init
+Working copy  (@) now at: lnpuwwtw 5e15a07a (empty) ours
+Parent commit (@-)      : nwktouuo b9006009 base
+Working copy  (@) now at: xwnypkol bbd177c3 (empty) one
+Parent commit (@-)      : lnztqxpl dfbf5e3b litterbox/demo main | init
 test vcs::jj::tests::reopen_reconciles_and_retries_a_partial_publish ... ok
-test vcs::tests::only_litterbox_stores_are_ours ... ok
-test vcs::jj::tests::restore_preflight_rejects_a_missing_workspace_without_moving_refs ... ok
-Working copy  (@) now at: mykqwlnp 645d89e9 (empty) theirs
-Parent commit (@-)      : qxrvzsmk 021826b7 base
-Working copy  (@) now at: vxzvrtss 550f5be5 (empty) target
-Parent commit (@-)      : mlwknmys 96b2a4e3 litterbox/demo main | init
-test vcs::jj::tests::restore_preflight_rejects_an_unknown_revision_without_moving_refs ... ok
-Working copy  (@) now at: nvxvpnwr 468f6b3b (empty) ours
-Parent commit (@-)      : qxrvzsmk 021826b7 base
+Working copy  (@) now at: prssootq fa68fa20 (empty) theirs
+Parent commit (@-)      : nwktouuo b9006009 base
 Added 0 files, modified 1 files, removed 0 files
-Working copy  (@) now at: nrqsurvm 742bbc47 (empty) external
-Parent commit (@-)      : mlwknmys 96b2a4e3 litterbox/demo main | init
-Added 0 files, modified 0 files, removed 1 files
-Working copy  (@) now at: vlowrorq 314bee9f (empty) two
-Parent commit (@-)      : qosqwxvs f0b5fe80 litterbox/demo | one
+Working copy  (@) now at: ytpmlrqo e3d7faa7 (empty) candidate
+Parent commit (@-)      : lnztqxpl dfbf5e3b litterbox/demo main | init
+Working copy  (@) now at: mrktlxnp a50cff32 base
+Parent commit (@-)      : lnztqxpl dfbf5e3b litterbox/demo main | init
+test vcs::jj::tests::restore_preflight_leaves_dirty_work_to_the_orchestrator ... ok
+Working copy  (@) now at: ounlorqq 7ee4d652 (empty) theirs
+Parent commit (@-)      : mrktlxnp a50cff32 base
 test vcs::jj::tests::finish_returns_raced_and_keeps_staging_when_the_shared_ref_moves ... ok
-Working copy  (@) now at: npqpttkq f440e335 (conflict) (empty) merge
-Parent commit (@-)      : nvxvpnwr 81f12c74 ours
-Parent commit (@-)      : mykqwlnp 8d301e91 theirs
+Working copy  (@) now at: npouyzvt 75016cb3 (empty) other
+Parent commit (@-)      : sqvvxlpx 2024ae91 litterbox/other main | init
+Working copy  (@) now at: okxlkrrw b18b2851 (empty) two
+Parent commit (@-)      : xwnypkol dc6a2dd3 litterbox/demo | one
+Working copy  (@) now at: spqzpwwx cd62b557 (empty) ours
+Parent commit (@-)      : mrktlxnp a50cff32 base
+Added 0 files, modified 1 files, removed 0 files
+Working copy  (@) now at: zqorswsv 002d0f7d (empty) target
+Parent commit (@-)      : lnztqxpl dfbf5e3b litterbox/demo litterbox/other main | init
+Working copy  (@) now at: tworxnxr 501e94e0 (conflict) (empty) merge
+Parent commit (@-)      : spqzpwwx 908e6f4f ours
+Parent commit (@-)      : ounlorqq a64903cc theirs
 Added 0 files, modified 1 files, removed 0 files
 Warning: There are unresolved conflicts at these paths:
 file.txt    2-sided conflict
-test vcs::jj::tests::the_config_string_is_applied_to_the_clone ... ok
-Working copy  (@) now at: zvypzvwm e42b380d (empty) other
-Parent commit (@-)      : kuwqzvrk 68636534 litterbox/other main | init
-test vcs::jj::tests::restore_returns_raced_without_moving_bookkeeping_refs ... ok
-test vcs::jj::tests::unchanged_config_open_skips_candidate_validation ... ok
+Working copy  (@) now at: uoxuolzx 3daf965a (empty) current
+Parent commit (@-)      : zqorswsv 8da453d7 target
+test vcs::jj::tests::restore_preflight_rejects_a_missing_workspace_without_moving_refs ... ok
+Working copy  (@) now at: wzvtxvrw 0741ceb7 (empty) target
+Parent commit (@-)      : xwyoqosz 5f9a6364 litterbox/demo main | init
 test vcs::jj::tests::restore_preflight_rejects_a_conflicted_tip_without_moving_refs ... ok
+test vcs::jj::tests::restore_preflight_rejects_an_unknown_revision_without_moving_refs ... ok
+Working copy  (@) now at: wtsmsltw 4b29cadb (empty) candidate
+Parent commit (@-)      : xwyoqosz 5f9a6364 litterbox/demo main | init
+Working copy  (@) now at: oykrtmtq 672fd3bf other
+Parent commit (@-)      : lnztqxpl dfbf5e3b litterbox/other main | init
+test vcs::jj::tests::the_local_clone_lock_has_a_budget ... ok
+Working copy  (@) now at: qootokmt 18dc9846 (empty) external
+Parent commit (@-)      : xwyoqosz 5f9a6364 litterbox/demo main | init
+Added 0 files, modified 0 files, removed 1 files
+test vcs::jj::tests::bookmark_desync_refuses_before_compare_and_swap ... ok
+test vcs::jj::tests::history_is_scoped_to_the_sandbox_bookmark ... ok
+test vcs::tests::only_litterbox_stores_are_ours ... ok
+test vcs::jj::tests::prepare_rolls_back_every_partial_creation_step ... ok
 test vcs::jj::tests::prune_removes_staging_that_outlived_its_sandbox ... ok
 test vcs::jj::tests::restore_adds_one_forward_commit ... ok
 test vcs::jj::tests::resolve_begin_writes_a_conflicted_merge ... ok
-test vcs::jj::tests::history_is_scoped_to_the_sandbox_bookmark ... ok
+test vcs::jj::tests::restore_returns_raced_without_moving_bookkeeping_refs ... ok
+test vcs::jj::tests::the_config_string_is_applied_to_the_clone ... ok
+test vcs::jj::tests::the_previous_saved_ref_layout_migrates_to_workspaces ... ok
+test orchestrator::service::seam_tests::a_bound_sandbox_hides_the_vcs_metadata_inside_a_real_docker_container ... ok
+test vcs::jj::tests::unchanged_config_open_skips_candidate_validation ... ok
+test vcs::jj::tests::restore_leaves_the_other_sandbox_untouched ... ok
 test vcs::jj::tests::staging_matches_merge_tree_and_discards ... ok
+test compose::tests::cross_tool_operations_use_the_recorded_store ... ok
 test compose::tests::jj_orchestrator_snapshots_restores_and_adopts_history ... ok
 
-test result: ok. 810 passed; 0 failed; 14 ignored; 0 measured; 0 filtered out; finished in 8.65s
+test result: ok. 835 passed; 0 failed; 14 ignored; 0 measured; 0 filtered out; finished in 12.91s
 
      Running unittests src/main.rs (target/debug/deps/agentkit_litterbox-1c79a7c8c0b05aab)
 
@@ -969,7 +1009,7 @@ running 2 tests
 test a_misconfigured_doctor_run_creates_no_branch ... ok
 test a_provisioned_doctor_run_creates_no_branch_or_record ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 
      Running tests/seatbelt_holder.rs (target/debug/deps/seatbelt_holder-892fec0aa66cf4dc)
 
@@ -982,11 +1022,11 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test crates/agentkit-litterbox/src/sandbox/facets.rs - sandbox::facets (line 9) - compile fail ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
 
     Checking agentkit-litterbox v0.1.0 (/home/lukecarrier/.local/share/opencode/worktree/e7245e/jj-history-sync-feedback/crates/agentkit-litterbox)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.65s
-Found 0 error(s), 0 warning(s), 0 info(s) in 450 file(s)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.42s
+Found 0 error(s), 0 warning(s), 0 info(s) in 452 file(s)
 arch-lint rejected the planted contract-to-backend import (litterbox-contract)
 arch-lint rejected the planted cli-to-backend import (litterbox-cli)
 arch-lint rejected the planted cli-to-git import (litterbox-cli)

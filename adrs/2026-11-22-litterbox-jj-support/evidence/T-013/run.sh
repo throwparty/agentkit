@@ -16,7 +16,7 @@ run_test() {
         return 1
     fi
     cat "$TMP" >> "$destination"
-    if [[ $(grep -c '^test result:' "$TMP" || true) -ne 1 ]] || ! grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$TMP"; then
+    if [[ $(grep -c '^test result:' "$TMP" || true) -ne 1 ]] || ! grep -Eq '^test result: ok\. 1 passed; 0 failed; [0-9]+ ignored; 0 measured; [0-9]+ filtered out;' "$TMP"; then
         printf 'filtered smoke test did not run exactly once: %s\n' "$name" >> "$destination"
         return 1
     fi
