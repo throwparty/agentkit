@@ -20,12 +20,28 @@ while [ "$#" -gt 0 ]; do
 
     case $operation in
     absent)
-        rm -rf -- "$relative"
-        parent=$(dirname -- "$relative")
-        while [ "$parent" != "." ] && [ "$parent" != "/" ]; do
-            rmdir -- "$parent" 2>/dev/null || true
-            parent=$(dirname -- "$parent")
+        # `rm -rf` follows symlinked ancestors. A workspace entry the target
+        # tree deleted may now be a link the agent created; remove the link
+        # itself rather than deleting through it.
+        blocked=
+        ancestor=$relative
+        while :; do
+            ancestor=$(dirname -- "$ancestor")
+            [ "$ancestor" = "." ] && break
+            if [ -L "$ancestor" ]; then
+                rm -rf -- "$ancestor"
+                blocked=1
+                break
+            fi
         done
+        if [ -z "$blocked" ]; then
+            rm -rf -- "$relative"
+            parent=$(dirname -- "$relative")
+            while [ "$parent" != "." ] && [ "$parent" != "/" ]; do
+                rmdir -- "$parent" 2>/dev/null || true
+                parent=$(dirname -- "$parent")
+            done
+        fi
         ;;
     directory)
         if [ -L "$relative" ] || { [ -e "$relative" ] && [ ! -d "$relative" ]; }; then
