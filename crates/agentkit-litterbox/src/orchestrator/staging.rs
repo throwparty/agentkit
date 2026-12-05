@@ -24,12 +24,16 @@ impl FileLock {
     }
 
     fn is_locked(path: &Path) -> Result<bool, SandboxError> {
-        let file = std::fs::OpenOptions::new()
+        let file = match std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .open(path)
-            .map_err(SandboxError::Io)?;
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(SandboxError::Io(error)),
+        };
         // SAFETY: flock operates only on this open descriptor.
         let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if result == 0 {
@@ -141,10 +145,14 @@ impl Sandboxes {
                     continue;
                 }
             } else {
-                let modified = entry.metadata().and_then(|metadata| metadata.modified());
-                let expired = modified
+                let modified = match entry.metadata().and_then(|metadata| metadata.modified()) {
+                    Ok(modified) => modified,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(SandboxError::Io(error)),
+                };
+                let expired = cutoff
+                    .duration_since(modified)
                     .ok()
-                    .and_then(|modified| cutoff.duration_since(modified).ok())
                     .is_some_and(|age| age >= LEGACY_STAGING_GRACE);
                 if !expired {
                     continue;
