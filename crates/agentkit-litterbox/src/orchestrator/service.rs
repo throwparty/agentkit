@@ -180,6 +180,14 @@ impl Sandboxes {
         self
     }
 
+    /// Point a composed backend at isolated records and test compute.
+    #[cfg(test)]
+    pub fn with_test_context(mut self, records_dir: PathBuf, fixed: Selected) -> Self {
+        self.records_dir = records_dir;
+        self.fixed = Some(fixed);
+        self
+    }
+
     /// Set or clear the configured binding, for tests about the refusal paths.
     #[cfg(test)]
     pub fn with_binding(mut self, binding: Option<WorkspaceBinding>) -> Self {
