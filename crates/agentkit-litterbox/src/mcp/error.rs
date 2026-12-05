@@ -33,12 +33,37 @@ pub(super) fn map_config(error: ConfigError) -> McpError {
             )
         }
         other => {
+            tracing::debug!(error = %other, "MCP configuration load failed");
+            let message = "the configuration could not be loaded; see the Litterbox daemon log";
             let data = serde_json::json!({
                 "class": "misconfigured",
-                "reason": other.to_string(),
+                "reason": message,
             });
-            McpError::internal_error(other.to_string(), Some(data))
+            McpError::internal_error(message, Some(data))
         }
+    }
+}
+
+fn public_message(error: &Error) -> String {
+    const DETAILS: &str = "see the Litterbox daemon log for details";
+    match error {
+        Error::NotFound { .. } | Error::Conflict { .. } | Error::Paused { .. } => error.to_string(),
+        Error::WorkspaceConflict { name, .. } => {
+            format!("sandbox '{name}' already has a workspace; {DETAILS}")
+        }
+        Error::Locked { name, waited, .. } => {
+            format!("sandbox '{name}' lock timed out after {waited:?}; retry the operation")
+        }
+        Error::Unsupported {
+            backend, operation, ..
+        } => format!("{backend} does not support {operation}; {DETAILS}"),
+        Error::Denied { operation, .. } => format!("{operation} denied; {DETAILS}"),
+        Error::Unavailable { backend, .. } => {
+            format!("{backend} is not available here; {DETAILS}")
+        }
+        Error::Misconfigured { .. } => format!("the sandbox configuration is invalid; {DETAILS}"),
+        Error::Failed { .. } => format!("the sandbox operation failed; {DETAILS}"),
+        Error::Provisioning { .. } => format!("sandbox provisioning failed; {DETAILS}"),
     }
 }
 
@@ -47,13 +72,11 @@ pub(super) fn map_contract(error: Error) -> McpError {
     if error.is_retryable() {
         data["retryable"] = serde_json::Value::Bool(true);
     }
-    if let Error::WorkspaceConflict { name, path } = &error {
+    if let Error::WorkspaceConflict { name, .. } = &error {
         data["sandbox"] = serde_json::Value::String(name.clone());
-        data["path"] = serde_json::Value::String(path.display().to_string());
     }
-    if let Error::Locked { name, path, waited } = &error {
+    if let Error::Locked { name, waited, .. } = &error {
         data["sandbox"] = serde_json::Value::String(name.clone());
-        data["lock_path"] = serde_json::Value::String(path.display().to_string());
         data["waited_ms"] = serde_json::Value::from(waited.as_millis() as u64);
         data["remedy"] = serde_json::Value::String("retry the operation".to_string());
     }
@@ -86,10 +109,12 @@ pub(super) fn map_contract(error: Error) -> McpError {
             data["output_untrusted"] = serde_json::Value::Bool(true);
         }
     }
+    tracing::debug!(%error, "MCP contract operation failed");
+    let message = public_message(&error);
     match error.surface_class() {
-        SurfaceClass::InvalidParams => McpError::invalid_params(error.to_string(), Some(data)),
-        SurfaceClass::InvalidRequest => McpError::invalid_request(error.to_string(), Some(data)),
-        SurfaceClass::Internal => McpError::internal_error(error.to_string(), Some(data)),
+        SurfaceClass::InvalidParams => McpError::invalid_params(message, Some(data)),
+        SurfaceClass::InvalidRequest => McpError::invalid_request(message, Some(data)),
+        SurfaceClass::Internal => McpError::internal_error(message, Some(data)),
     }
 }
 
@@ -111,7 +136,8 @@ mod tests {
         assert_eq!(data["class"], "conflict");
         assert_eq!(data["retryable"], true);
         assert_eq!(data["sandbox"], "demo");
-        assert_eq!(data["lock_path"], "/records/.locks/demo.lock");
+        assert!(data.get("lock_path").is_none());
+        assert!(!error.message.contains("/records"));
         assert_eq!(data["waited_ms"], 1250);
         assert_eq!(data["remedy"], "retry the operation");
     }
