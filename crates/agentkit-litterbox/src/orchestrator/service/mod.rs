@@ -9,7 +9,7 @@ use crate::metadata_store::{self};
 use crate::orchestrator::error::contract_error;
 use crate::orchestrator::lock;
 use crate::orchestrator::outcome::{
-    Performed, SourceStatus, StagedMerge,
+    Performed, SourceStatus,
 };
 use crate::orchestrator::reconcile::Reconciler;
 pub use crate::orchestrator::record::{
@@ -28,7 +28,7 @@ use crate::sandbox::contract::{
 };
 use crate::sandbox::selected::Selected;
 use crate::vcs::{
-    Error as VcsError, Finished, Revision, Staged, Vcs,
+    Error as VcsError, Revision, Vcs,
     Workspace as VcsWorkspace,
 };
 
@@ -40,6 +40,7 @@ mod list;
 mod create;
 mod delete;
 mod history;
+mod stage;
 mod repair;
 mod preflight;
 mod tool;
@@ -289,35 +290,6 @@ impl Sandboxes {
 impl Sandboxes {
     /// List the commits the shared branch pointed at.
     /// Stage the host merge in a linked worktree.
-    pub async fn stage(&self, name: &str) -> Result<Staged, Error> {
-        let _lock = self.acquire_lock(name, "stage").await?;
-        let stored = self.stored(name)?;
-        let workspace = VcsWorkspace::from_branch(&stored.branch_name);
-        self.vcs.stage(&workspace).map_err(contract_error)
-    }
-
-    /// Finish a staged merge.
-    pub async fn finish(&self, name: &str) -> Result<StagedMerge, Error> {
-        let _lock = self.acquire_lock(name, "finish-stage").await?;
-        let stored = self.stored(name)?;
-        let workspace = VcsWorkspace::from_branch(&stored.branch_name);
-        match self.vcs.finish(&workspace).map_err(contract_error)? {
-            Finished::Landed { branch } => Ok(StagedMerge::Landed {
-                branch: branch.to_string(),
-            }),
-            Finished::Deferred { command } => Ok(StagedMerge::Deferred { command }),
-        }
-    }
-
-    /// Discard a staging worktree, leaving the branch untouched.
-    pub async fn abort_stage(&self, name: &str) -> Result<(), Error> {
-        let _lock = self.acquire_lock(name, "abort-stage").await?;
-        let stored = self.stored(name)?;
-        let workspace = VcsWorkspace::from_branch(&stored.branch_name);
-        self.vcs.discard_stage(&workspace).map_err(contract_error)
-    }
-
-    /// Begin resolving a conflict inside the sandbox.
     pub(crate) async fn begin_resolution(&self, name: &str) -> Result<Performed<Resolved>, Error> {
         let _lock = self.acquire_lock(name, "resolve-begin").await?;
         let recovery = self.ensure_live_locked(name, PausedPolicy::Refuse).await?;
