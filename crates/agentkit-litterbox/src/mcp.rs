@@ -26,7 +26,7 @@ mod docs;
 mod error;
 
 use crate::config_loader;
-use crate::orchestrator::outcome::{Performed, Recovery, WorkspaceBlock};
+use crate::orchestrator::outcome::{Performed, Recovery, SourceStatus, WorkspaceBlock};
 use crate::orchestrator::{RecordedSource, SandboxIo, Sandboxes};
 use crate::sandbox::contract::{Error, Execution, Forward, SandboxRecord};
 
@@ -310,7 +310,7 @@ impl SandboxServer {
             .await
             .map_err(map_contract)?;
         let block = WorkspaceBlock::from_status(status.clone());
-        let content = ContentBlock::json(status)
+        let content = ContentBlock::json(sanitise_status(status))
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         success_with_recovery(content, None, Some(block))
     }
@@ -845,6 +845,36 @@ fn sanitise_recording_error(_: String) -> String {
     RECORDING_ERROR_SUMMARY.to_string()
 }
 
+fn sanitise_recovery(mut recovery: Recovery) -> Recovery {
+    if recovery.fallback.is_some() {
+        recovery.fallback = Some(
+            "the sandbox branch was unavailable; used the shared branch; see the Litterbox daemon log for recovery details"
+                .to_string(),
+        );
+    }
+    recovery
+}
+
+fn sanitise_block(mut block: WorkspaceBlock) -> WorkspaceBlock {
+    if block.next.is_some() {
+        block.next = Some(
+            "repair or restore the sandbox; see the Litterbox daemon log for host recovery details"
+                .to_string(),
+        );
+    }
+    block
+}
+
+fn sanitise_status(mut status: SourceStatus) -> SourceStatus {
+    if status.next.is_some() {
+        status.next = Some(
+            "repair or restore the sandbox; see the Litterbox daemon log for host recovery details"
+                .to_string(),
+        );
+    }
+    status
+}
+
 fn mutation_result(
     snapshot_error: Option<String>,
     recovery: Option<Recovery>,
@@ -854,7 +884,7 @@ fn mutation_result(
     let content = ContentBlock::json(&MutationResult { snapshot_error })
         .map_err(|error| McpError::internal_error(error.to_string(), None))?;
     let mut blocks = vec![content];
-    if let Some(recovery) = recovery {
+    if let Some(recovery) = recovery.map(sanitise_recovery) {
         blocks.push(
             ContentBlock::json(recovery)
                 .map_err(|error| McpError::internal_error(error.to_string(), None))?,
@@ -924,7 +954,7 @@ fn success_with_recovery(
     block: Option<WorkspaceBlock>,
 ) -> Result<CallToolResult, McpError> {
     let mut blocks = vec![content];
-    if let Some(recovery) = recovery {
+    if let Some(recovery) = recovery.map(sanitise_recovery) {
         blocks.push(
             ContentBlock::json(recovery)
                 .map_err(|error| McpError::internal_error(error.to_string(), None))?,
@@ -940,7 +970,7 @@ fn append_block(
 ) -> Result<(), McpError> {
     if let Some(block) = block {
         blocks.push(
-            ContentBlock::json(block)
+            ContentBlock::json(sanitise_block(block))
                 .map_err(|error| McpError::internal_error(error.to_string(), None))?,
         );
     }
@@ -1424,7 +1454,8 @@ mod tests {
         let data = workspace.data.expect("workspace error data");
         assert_eq!(data["class"], "conflict");
         assert_eq!(data["sandbox"], "demo");
-        assert_eq!(data["path"], "/state/jj/project/reconcile/demo");
+        assert!(data.get("path").is_none());
+        assert!(!workspace.message.contains("/state/jj"));
 
         let unsupported = map_contract(Error::Unsupported {
             operation: "pause".to_string(),
@@ -1969,7 +2000,8 @@ mod tests {
             Ok(_) => panic!("the first open must fail"),
             Err(error) => error,
         };
-        assert!(error.message.contains("the first open fails"));
+        assert!(error.message.contains("sandbox configuration is invalid"));
+        assert!(!error.message.contains("the first open fails"));
         assert_eq!(server.projects().expect("cache").len(), 1);
 
         let retried = server.project_for("demo").expect("the retry succeeds");
@@ -2421,6 +2453,42 @@ mod tests {
         assert!(!encoded.contains("/home/luke"), "{encoded}");
         assert!(!encoded.contains("fatal"), "{encoded}");
         assert!(!encoded.contains("update-ref"), "{encoded}");
+    }
+
+    #[test]
+    fn recovery_and_workspace_guidance_redact_host_paths() {
+        let status = SourceStatus {
+            synced: "synced".to_string(),
+            branch: "branch".to_string(),
+            sandbox: None,
+            ours: None,
+            state: crate::orchestrator::outcome::SourceStatusKind::Diverged,
+            reason: None,
+            next: Some("restore refs/litterbox/workspaces/demo in /state/jj".to_string()),
+            resolution: false,
+            conflicts: Vec::new(),
+        };
+        let direct = super::sanitise_status(status.clone());
+        assert!(!direct.next.expect("next").contains("/state"));
+        let recovery = Recovery {
+            sandbox: "demo".to_string(),
+            from: crate::sandbox::contract::SandboxStatus::Missing,
+            action: "created".to_string(),
+            branch: "litterbox/demo".to_string(),
+            source: "shared".to_string(),
+            fallback: Some("recover in /home/luke/.local/state".to_string()),
+        };
+        let content = ContentBlock::json(serde_json::json!({ "ok": true })).expect("content");
+        let result = super::success_with_recovery(
+            content,
+            Some(recovery),
+            Some(WorkspaceBlock::from_status(status)),
+        )
+        .expect("result");
+        let encoded = serde_json::to_string(&result).expect("serialise");
+        assert!(!encoded.contains("/home/luke"), "{encoded}");
+        assert!(!encoded.contains("/state/jj"), "{encoded}");
+        assert!(encoded.contains("daemon log"), "{encoded}");
     }
 
     #[test]
