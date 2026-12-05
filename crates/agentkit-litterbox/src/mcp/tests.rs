@@ -2214,3 +2214,20 @@ fn glob_entries_invalid_pattern() {
     let error = glob_entries("[[", dir.path()).expect_err("invalid pattern");
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 }
+
+#[test]
+fn a_patch_read_keeps_a_sandbox_failure_structured() {
+    let sandbox = ToolError::sandbox(Tool::Read, Error::failed("the sandbox is locked"));
+    let patched = ToolError::patch_read("/src/file", sandbox);
+    assert!(
+        matches!(patched.failure, ToolFailure::Sandbox(_)),
+        "a sandbox failure reaches map_contract unchanged"
+    );
+
+    let file = ToolError::invalid_pattern(Tool::Patch, "x", "bad pattern");
+    let wrapped = ToolError::patch_read("/src/file", file);
+    assert!(
+        matches!(wrapped.failure, ToolFailure::PatchRead { .. }),
+        "a file-level failure is named by the patch read"
+    );
+}
