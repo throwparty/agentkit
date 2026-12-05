@@ -299,6 +299,51 @@ to = [
 message = "the orchestrator selects a backend through the registry and a VCS through the contract; it does not name a mechanism."
 
 [[deny-scope-dep]]
+from = "litterbox-cli"
+to = ["litterbox-service-internal"]
+message = "the service facade is the only service surface; the CLI calls Sandboxes, never a concern module."
+
+[[deny-scope-dep]]
+from = "litterbox-mcp"
+to = ["litterbox-service-internal"]
+message = "the service facade is the only service surface; the MCP server calls Sandboxes, never a concern module."
+
+[[deny-scope-dep]]
+from = "litterbox-compose"
+to = ["litterbox-service-internal"]
+message = "the service facade is the only service surface; composition calls Sandboxes, never a concern module."
+
+[[deny-scope-dep]]
+from = "litterbox-service-internal"
+to = ["litterbox-cli", "litterbox-mcp", "litterbox-compose"]
+message = "a service concern returns a result; it never imports a surface."
+
+[[layering]]
+name = "service-layers"
+order = [
+  "litterbox-service-operations",
+  "litterbox-service-shared",
+  "litterbox-service"
+]
+message = "an operation uses the shared helpers and the facade; the shared helpers use the facade; the facade names no concern."
+
+[[independent]]
+name = "service-operations"
+scopes = [
+  "litterbox-service-create",
+  "litterbox-service-delete",
+  "litterbox-service-history",
+  "litterbox-service-lifecycle",
+  "litterbox-service-list",
+  "litterbox-service-preflight",
+  "litterbox-service-repair",
+  "litterbox-service-resolve",
+  "litterbox-service-stage",
+  "litterbox-service-tool",
+  "litterbox-service-transfer"
+]
+
+[[deny-scope-dep]]
 from = "litterbox-vcs"
 to = [
   "litterbox-backend-docker",
@@ -447,6 +492,88 @@ paths = [
 [[scopes]]
 name = "litterbox-orchestrator"
 paths = ["crates/agentkit-litterbox/src/orchestrator/**"]
+
+# The service facade is the only public surface of the orchestrator module.
+# Everything below it is reached through `Sandboxes`, never named directly.
+
+[[scopes]]
+name = "litterbox-service"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/mod.rs"]
+
+[[scopes]]
+name = "litterbox-service-shared"
+paths = [
+  "crates/agentkit-litterbox/src/orchestrator/service/error.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/refs.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/sandbox_io.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/select.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/support.rs"
+]
+
+[[scopes]]
+name = "litterbox-service-operations"
+paths = [
+  "crates/agentkit-litterbox/src/orchestrator/service/create.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/delete.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/history.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/lifecycle.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/list.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/preflight.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/repair.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/resolve.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/stage.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/tool.rs",
+  "crates/agentkit-litterbox/src/orchestrator/service/transfer.rs"
+]
+
+[[scopes]]
+name = "litterbox-service-internal"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/*.rs"]
+exclude = ["crates/agentkit-litterbox/src/orchestrator/service/mod.rs"]
+
+[[scopes]]
+name = "litterbox-service-create"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/create.rs"]
+
+[[scopes]]
+name = "litterbox-service-delete"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/delete.rs"]
+
+[[scopes]]
+name = "litterbox-service-history"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/history.rs"]
+
+[[scopes]]
+name = "litterbox-service-lifecycle"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/lifecycle.rs"]
+
+[[scopes]]
+name = "litterbox-service-list"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/list.rs"]
+
+[[scopes]]
+name = "litterbox-service-preflight"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/preflight.rs"]
+
+[[scopes]]
+name = "litterbox-service-repair"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/repair.rs"]
+
+[[scopes]]
+name = "litterbox-service-resolve"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/resolve.rs"]
+
+[[scopes]]
+name = "litterbox-service-stage"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/stage.rs"]
+
+[[scopes]]
+name = "litterbox-service-tool"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/tool.rs"]
+
+[[scopes]]
+name = "litterbox-service-transfer"
+paths = ["crates/agentkit-litterbox/src/orchestrator/service/transfer.rs"]
 
 [[scopes]]
 name = "litterbox-kinds"

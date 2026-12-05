@@ -226,3 +226,32 @@ plant "crates/agentkit-litterbox/src/bin/litterbox-seatbelt-helper/main.rs" \
   "use crate::sandbox::contract::Backend as _;" \
   "helper-to-contract" \
   "litterbox-backend-seatbelt-helper"
+
+# The service facade is the only surface of the service module, and its
+# concerns are layered: operations may use shared helpers and the facade, the
+# shared helpers may use the facade, and no concern may name another.
+
+plant "crates/agentkit-litterbox/src/cli.rs" \
+  "use crate::orchestrator::service::create as _;" \
+  "cli-to-service-concern" \
+  "litterbox-cli"
+
+plant "crates/agentkit-litterbox/src/mcp.rs" \
+  "use crate::orchestrator::service::refs as _;" \
+  "mcp-to-service-concern" \
+  "litterbox-mcp"
+
+plant "crates/agentkit-litterbox/src/compose.rs" \
+  "use crate::orchestrator::service::delete as _;" \
+  "compose-to-service-concern" \
+  "litterbox-compose"
+
+plant "crates/agentkit-litterbox/src/orchestrator/service/tool.rs" \
+  "use crate::orchestrator::service::delete as _;" \
+  "service-operation-to-operation" \
+  "Independent scopes"
+
+plant "crates/agentkit-litterbox/src/orchestrator/service/refs.rs" \
+  "use crate::orchestrator::service::create as _;" \
+  "service-shared-to-operation" \
+  "service-layers"
