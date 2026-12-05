@@ -117,6 +117,24 @@ branch advance is held because the branch moved under unsaved work or the shared
 carries a conflict. `resolving` means a `sandbox-reconcile` resolution is open.
 Neither source state refuses a tool: only the branch advance waits.
 
+### Workspace blocks
+
+Single-sandbox tools append a `workspace` block to successful results. This includes
+`sandbox-create`, `sandbox-ports`, `sandbox-status`, `sandbox-reconcile`, command tools,
+and `read` with `side`. The block has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `clean`, `diverged` or `resolving`. |
+| `reason` | Why the branch is held. Omitted when `state` is `clean`. |
+| `synced` | The revision both sides last agreed on. |
+| `branch` | The shared branch tip. |
+| `sandbox` | The sandbox revision. Omitted when no sandbox ref exists, never an empty string. |
+| `conflicts` | Conflicted paths with `path`, `hunks`, `sides` and `base`. |
+| `next` | The next recovery or resolution action, when one is needed. |
+| `resolution` | The open resolution's `synced`, `conflicts` and `next`. Omitted when none is open. |
+| `dropped` | The sandbox tip an adoption dropped. Omitted when no tip was dropped. |
+
 ### Tools by compute state
 
 | Tool | `active` | `paused` | `missing` |
