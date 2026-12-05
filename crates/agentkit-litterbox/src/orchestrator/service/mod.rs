@@ -7,15 +7,11 @@ use crate::config::Config;
 use crate::domain::SandboxError;
 use crate::metadata_store;
 use crate::orchestrator::lock;
-use crate::orchestrator::outcome::Performed;
-use crate::orchestrator::reconcile::Reconciler;
-use crate::orchestrator::resolve::refuse_while_publishing;
 pub use crate::orchestrator::record::{
     RecordedSource, recorded_tool, recorded_tool_in, resolve_project_slug,
 };
 pub use crate::orchestrator::report::Report;
-use crate::orchestrator::source::Action;
-use crate::sandbox::contract::{Error, Forward, SandboxRecord, WorkspaceBinding};
+use crate::sandbox::contract::{Error, SandboxRecord, WorkspaceBinding};
 use crate::sandbox::selected::Selected;
 use crate::vcs::{
     Vcs,
@@ -31,6 +27,7 @@ mod create;
 mod delete;
 mod history;
 mod resolve;
+mod transfer;
 mod stage;
 mod repair;
 mod preflight;
@@ -142,82 +139,6 @@ impl Sandboxes {
         }
     }
 
-    /// Build an orchestrator over an explicit record directory and backend,
-    /// so its rollback and refusal paths can be tested without a repository
-    /// or a daemon.
-    #[cfg(test)]
-    pub fn for_test(
-        config: Config,
-        vcs: Arc<dyn Vcs>,
-        remote: bool,
-        project_slug: String,
-        records_dir: std::path::PathBuf,
-        fixed: Selected,
-    ) -> Self {
-        Self {
-            config,
-            vcs,
-            source: RecordedSource::Git {
-                mode: if remote {
-                    crate::domain::ScmMode::Remote
-                } else {
-                    crate::domain::ScmMode::Direct
-                },
-            },
-            // Tests model a machine that configured its workspace; a test
-            // about the missing key clears it with `with_binding`.
-            binding: Some(WorkspaceBinding::Copied),
-            project_slug,
-            records_dir,
-            lock_policy: lock::Policy::default(),
-            lock_observer: None,
-            fixed: Some(fixed),
-            staging_root: None,
-        }
-    }
-
-    /// Select the source a test orchestrator serves.
-    #[cfg(test)]
-    pub fn with_source(mut self, source: RecordedSource) -> Self {
-        self.source = source;
-        self
-    }
-
-    /// Point a composed backend at isolated records and test compute.
-    #[cfg(test)]
-    pub fn with_test_context(mut self, records_dir: PathBuf, fixed: Selected) -> Self {
-        self.records_dir = records_dir;
-        self.fixed = Some(fixed);
-        self
-    }
-
-    /// Set or clear the configured binding, for tests about the refusal paths.
-    #[cfg(test)]
-    pub fn with_binding(mut self, binding: Option<WorkspaceBinding>) -> Self {
-        self.binding = binding;
-        self
-    }
-
-    /// Inject lock timing for deterministic contention tests.
-    #[cfg(test)]
-    pub(crate) fn with_lock_policy(mut self, policy: lock::Policy) -> Self {
-        self.lock_policy = policy;
-        self
-    }
-
-    /// Observe lock events without installing global tracing state.
-    #[cfg(test)]
-    pub(crate) fn with_lock_observer(mut self, observer: lock::Observer) -> Self {
-        self.lock_observer = Some(observer);
-        self
-    }
-
-    /// Put staged workspaces under `root` instead of the data directory.
-    #[cfg(test)]
-    pub fn with_staging_root(mut self, root: PathBuf) -> Self {
-        self.staging_root = Some(root);
-        self
-    }
 
     /// The project these sandboxes belong to.
     pub fn project_slug(&self) -> &str {
@@ -278,107 +199,8 @@ impl Sandboxes {
 
 }
 
-impl Sandboxes {
-    /// List the commits the shared branch pointed at.
-    /// Stage the host merge in a linked worktree.
-    pub async fn forwards(&self, name: &str) -> Result<Vec<Forward>, Error> {
-        let stored = self.stored(name)?;
-        let selected = self.select_for(&stored.sandbox, "forward a port").await?;
-        let forwarding = selected.forwarding_or_unsupported("forward a port")?;
-        forwarding.forwards(&stored.sandbox).await
-    }
-
-    /// Copy a host path into a sandbox.
-    pub async fn upload(
-        &self,
-        name: &str,
-        source: &std::path::Path,
-        destination: &str,
-    ) -> Result<Performed<()>, Error> {
-        let _lock = self.acquire_lock(name, "upload").await?;
-        let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
-        let stored = self.stored(name)?;
-        let selected = self
-            .select_for(&stored.sandbox, "upload into the sandbox")
-            .await?;
-        let reconciler = Reconciler::new(&self.vcs, &stored, &selected, &self.records_dir);
-        let before = reconciler.before(Action::Tool).await?;
-        selected
-            .core()
-            .upload(&stored.sandbox, source, destination)
-            .await?;
-        let dropped = before.dropped;
-        match reconciler
-            .after("litterbox: snapshot after an upload")
-            .await
-        {
-            Ok(mut reconciled) => {
-                if reconciled.dropped.is_none() {
-                    reconciled.dropped = dropped;
-                }
-                Ok(Performed::fresh(())
-                    .or_recovery(recovery)
-                    .with_reconciliation(reconciled))
-            }
-            Err(error) => {
-                // The upload landed. Report the recording failure separately
-                // rather than asking the caller to repeat the upload.
-                tracing::warn!(
-                    sandbox = %name,
-                    %error,
-                    "the upload finished but its snapshot failed"
-                );
-                Ok(Performed::fresh(())
-                    .or_recovery(recovery)
-                    .with_recording_error(error.to_string()))
-            }
-        }
-    }
-
-    /// Copy a sandbox path out to the host.
-    pub async fn download(
-        &self,
-        name: &str,
-        source: &str,
-        destination: &std::path::Path,
-    ) -> Result<Performed<()>, Error> {
-        let _lock = self.acquire_lock(name, "download").await?;
-        let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
-        let stored = self.stored(name)?;
-        let selected = self
-            .select_for(&stored.sandbox, "download from the sandbox")
-            .await?;
-        let reconciler = Reconciler::new(&self.vcs, &stored, &selected, &self.records_dir);
-        let reconciliation = reconciler.before(Action::Tool).await?;
-        selected
-            .core()
-            .download(&stored.sandbox, source, destination, None)
-            .await?;
-        Ok(Performed::fresh(())
-            .or_recovery(recovery)
-            .with_reconciliation(reconciliation))
-    }
-
-    /// Download the workspace and commit it to the sandbox's snapshot branch.
-    pub async fn snapshot(&self, name: &str, message: &str) -> Result<Performed<()>, Error> {
-        let _lock = self.acquire_lock(name, "snapshot").await?;
-        refuse_while_publishing(
-            self.stored(name)?.resolution.as_ref(),
-            "snapshot the workspace",
-        )?;
-        let recovery = self.ensure_live_locked(name, PausedPolicy::Allow).await?;
-        let stored = self.stored(name)?;
-        let selected = self
-            .select_for(&stored.sandbox, "snapshot the workspace")
-            .await?;
-        let reconciler = Reconciler::new(&self.vcs, &stored, &selected, &self.records_dir);
-        let reconciled = reconciler.snapshot(message).await?;
-        Ok(Performed::fresh(())
-            .or_recovery(recovery)
-            .with_reconciliation(reconciled))
-    }
-
-}
+#[cfg(test)]
+mod support;
 
 #[cfg(test)]
 mod seam_tests {
@@ -410,7 +232,7 @@ mod seam_tests {
     #[test]
     fn workspace_errors_keep_their_path_and_conflict_class() {
         let path = PathBuf::from("/state/jj/project/workspaces/demo");
-        let direct = super::contract_error(VcsError::WorkspaceExists {
+        let direct = crate::orchestrator::error::contract_error(VcsError::WorkspaceExists {
             name: "demo".to_string(),
             path: path.clone(),
         });

@@ -10,6 +10,7 @@ use super::Sandboxes;
 use super::refs::sandbox_ref;
 
 impl Sandboxes {
+    /// List the commits the shared branch pointed at.
     pub async fn history(&self, name: &str) -> Result<HistoryReport, Error> {
         let stored = self.stored(name)?;
         let workspace = VcsWorkspace::from_branch(&stored.branch_name);
