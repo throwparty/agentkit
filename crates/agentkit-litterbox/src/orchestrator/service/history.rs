@@ -1,6 +1,8 @@
 use crate::metadata_store::StoredSandbox;
 use crate::orchestrator::error::contract_error;
-use crate::orchestrator::history::{HistoryReport, HistoryRestore, RestoreFlags};
+use crate::orchestrator::history::{
+    HistoryReport, HistoryRestore, RestoreFlags, WorkspaceOutcome,
+};
 use crate::orchestrator::report::{Report, finalize_report, source_state};
 use crate::orchestrator::restore::Restorer;
 use crate::sandbox::contract::Error;
@@ -71,7 +73,11 @@ impl Sandboxes {
         let workspace = restorer.apply_workspace(&target, &preflight).await?;
         restorer.begin_refs(step, &target, flags, workspace)?;
         let restored = restorer.restore_revision(&target)?;
-        restorer.finalise_record()?;
+        // A deferred workspace keeps its journal so a retry applies it before
+        // any operation reconciles against the moved refs.
+        if workspace != WorkspaceOutcome::Deferred {
+            restorer.finalise_record()?;
+        }
 
         Ok(HistoryRestore {
             sandbox: stored.sandbox.name,

@@ -233,13 +233,18 @@ impl<'a> Restorer<'a> {
             .as_ref()
             .filter(|pending| pending.phase == RestorePhase::Refs)
         {
-            return pending
+            let outcome = pending
                 .workspace
                 .as_deref()
                 .and_then(WorkspaceOutcome::from_token)
                 .ok_or_else(|| {
                     Error::failed("the restore journal has no workspace outcome".to_string())
-                });
+                })?;
+            // A deferred workspace is applied when the retry finds live
+            // compute: the journal records the decision, not the application.
+            if outcome != WorkspaceOutcome::Deferred {
+                return Ok(outcome);
+            }
         }
         if preflight.flags.discard_work && self.vcs.staging(&self.workspace).is_some() {
             self.vcs
