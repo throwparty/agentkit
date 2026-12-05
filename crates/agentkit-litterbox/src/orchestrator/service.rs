@@ -2681,6 +2681,8 @@ mod seam_tests {
                 .with_synced("branch")
                 .with_sandbox_tip("branch")
                 .with_observed_tree("workspace")
+                .with_deleted("workspace", "tree", "stale-a.txt")
+                .with_deleted("workspace", "tree", "stale-b.txt")
                 .with_history(vec![
                     HistoryStep {
                         revision: Revision::new("branch"),
@@ -2705,7 +2707,9 @@ mod seam_tests {
             selected(backend.clone()),
         );
         sandboxes.create("demo").await.expect("create");
-        backend.fail_next_upload(FaultPoint::Before);
+        backend.insert_file("/sandbox/stale-a.txt", b"a\n");
+        backend.insert_file("/sandbox/stale-b.txt", b"b\n");
+        backend.fail_next_replacement();
 
         let error = sandboxes
             .restore(
@@ -2717,7 +2721,7 @@ mod seam_tests {
                 },
             )
             .await
-            .expect_err("workspace upload failure");
+            .expect_err("workspace replacement stops after one deletion");
         assert!(error.to_string().contains("may be partial"), "{error}");
         let pending = current_record(records.path(), "demo");
         assert_eq!(
@@ -2725,6 +2729,8 @@ mod seam_tests {
             Some(metadata_store::RestorePhase::Workspace)
         );
         assert!(vcs.restored().is_empty());
+        assert!(backend.file("/sandbox/stale-a.txt").is_none());
+        assert_eq!(backend.file("/sandbox/stale-b.txt"), Some(b"b\n".to_vec()));
 
         let restored = sandboxes
             .restore("demo", "2", RestoreFlags::default())
@@ -2733,6 +2739,8 @@ mod seam_tests {
         assert_eq!(restored.target, "target");
         assert_eq!(restored.workspace, WorkspaceOutcome::Replaced);
         assert!(current_record(records.path(), "demo").restore.is_none());
+        assert!(backend.file("/sandbox/stale-a.txt").is_none());
+        assert!(backend.file("/sandbox/stale-b.txt").is_none());
     }
 
     #[tokio::test]
