@@ -350,10 +350,11 @@ async fn begin_snapshots_the_workspace_before_reading_the_sandbox_side() {
             .expect("load")
             .expect("present"),
     );
+    let published = test.snapshot_revisions()[0].clone();
     assert_eq!(
         reloaded.resolution.expect("recorded").ours,
-        "snapshot",
-        "ours is the snapshot, not the pre-edit tip"
+        published.as_str(),
+        "ours is the generated snapshot revision, not the pre-edit tip"
     );
 }
 

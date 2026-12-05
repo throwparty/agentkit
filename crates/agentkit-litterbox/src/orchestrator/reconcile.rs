@@ -1119,10 +1119,16 @@ mod tests {
             .await
             .expect("the second attempt succeeds");
 
+        let published = test_vcs
+            .sandbox_tip(&Workspace::from_branch("litterbox/demo"))
+            .expect("published revision");
         assert_eq!(test_vcs.snapshots().len(), 2);
-        assert_eq!(test_vcs.advanced(), vec!["snapshot"]);
+        assert_eq!(test_vcs.advanced(), vec![published.as_str()]);
         assert_eq!(reconciled.state.merge, Merge::None);
-        assert_eq!(test_vcs.synced_set(), vec!["external-1", "snapshot"]);
+        assert_eq!(
+            test_vcs.synced_set(),
+            vec!["external-1".to_string(), published.as_str().to_string()]
+        );
         let loaded = metadata_store::load_sandbox_at(records.path(), "demo")
             .expect("load")
             .expect("record");

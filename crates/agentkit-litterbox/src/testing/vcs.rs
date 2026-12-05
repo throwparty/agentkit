@@ -3,6 +3,7 @@
 //! Orchestration tests assert what the orchestrator asked the VCS to do, not
 //! what Git did. Git behaviour is tested in `crate::vcs::git`.
 
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -60,6 +61,7 @@ struct State {
     materialised_trees: Vec<(String, String)>,
     snapshots: Vec<(String, String)>,
     snapshot_paths: Vec<String>,
+    snapshot_revisions: Vec<String>,
     deleted_paths: std::collections::BTreeMap<(String, String), Vec<PathBuf>>,
     changed_paths: std::collections::BTreeMap<(String, String), Vec<PathBuf>>,
     deleted_calls: Vec<(String, String)>,
@@ -392,6 +394,11 @@ impl TestVcs {
         self.state().snapshot_paths.clone()
     }
 
+    /// The revisions returned by `snapshot`, in call order.
+    pub fn snapshot_revisions(&self) -> Vec<String> {
+        self.state().snapshot_revisions.clone()
+    }
+
     /// The `(branch, message)` pairs passed to `snapshot`.
     pub fn snapshots(&self) -> Vec<(String, String)> {
         self.state().snapshots.clone()
@@ -509,6 +516,46 @@ impl SnapshotSelector for SelectAll {
     ) -> Result<bool, crate::sandbox::contract::Error> {
         Ok(true)
     }
+}
+
+fn snapshot_revision(
+    workspace: &Workspace,
+    staging: &Path,
+    message: &str,
+    parent: &str,
+) -> Result<String, Error> {
+    fn hash_tree(
+        root: &Path,
+        current: &Path,
+        hasher: &mut std::collections::hash_map::DefaultHasher,
+    ) -> std::io::Result<()> {
+        let mut entries: Vec<std::fs::DirEntry> =
+            std::fs::read_dir(current)?.collect::<Result<_, _>>()?;
+        entries.sort_by_key(std::fs::DirEntry::path);
+        for entry in entries {
+            let path = entry.path();
+            path.strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .hash(hasher);
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if metadata.is_dir() && !metadata.file_type().is_symlink() {
+                hash_tree(root, &path, hasher)?;
+            } else if metadata.file_type().is_symlink() {
+                std::fs::read_link(&path)?.to_string_lossy().hash(hasher);
+            } else {
+                std::fs::read(&path)?.hash(hasher);
+            }
+        }
+        Ok(())
+    }
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    workspace.branch().as_str().hash(&mut hasher);
+    parent.hash(&mut hasher);
+    message.hash(&mut hasher);
+    hash_tree(staging, staging, &mut hasher)?;
+    Ok(format!("snapshot-{:016x}", hasher.finish()))
 }
 
 impl Vcs for TestVcs {
@@ -645,13 +692,15 @@ impl Vcs for TestVcs {
                 message: "the test backend refused the snapshot".to_string(),
             });
         }
-        state.sandbox_tip = "snapshot".to_string();
-        state.working_copy = Some("snapshot".to_string());
+        let revision = snapshot_revision(workspace, staging, message, &state.sandbox_tip)?;
+        state.snapshot_revisions.push(revision.clone());
+        state.sandbox_tip = revision.clone();
+        state.working_copy = Some(revision.clone());
         if let Some(external) = state.snapshot_races.pop() {
             state.tip = external;
         }
         self.take_fault(&mut state, Operation::Snapshot, FaultPoint::After)?;
-        Ok(Revision::new("snapshot"))
+        Ok(Revision::new(revision))
     }
 
     fn sandboxes(&self) -> Result<Vec<String>, Error> {
@@ -1030,6 +1079,25 @@ mod tests {
             vcs.snapshots(),
             vec![("litterbox/example".to_string(), "message".to_string())]
         );
+    }
+
+    #[test]
+    fn snapshot_revisions_derive_from_content_and_parent() {
+        let vcs = TestVcs::new();
+        let workspace = Workspace::from_branch("litterbox/example");
+        let staging = tempfile::TempDir::new().expect("staging");
+        std::fs::write(staging.path().join("file.txt"), "one").expect("one");
+        let first = vcs
+            .snapshot(&workspace, staging.path(), "message")
+            .expect("first");
+        std::fs::write(staging.path().join("file.txt"), "two").expect("two");
+        let second = vcs
+            .snapshot(&workspace, staging.path(), "message")
+            .expect("second");
+
+        assert_ne!(first, second);
+        assert!(first.as_str().starts_with("snapshot-"));
+        assert!(second.as_str().starts_with("snapshot-"));
     }
 
     #[test]
