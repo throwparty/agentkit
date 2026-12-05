@@ -114,6 +114,8 @@ type RecordLookup = dyn Fn(&crate::config::Config, &str) -> Result<Option<Record
 type OpenRecorded = dyn Fn(crate::config::Config, RecordedSource) -> Result<Sandboxes, crate::domain::SandboxError>
     + Send
     + Sync;
+type OpenSelected =
+    dyn Fn(crate::config::Config) -> Result<Sandboxes, crate::domain::SandboxError> + Send + Sync;
 
 pub struct SandboxServer {
     tool_router: ToolRouter<Self>,
@@ -122,12 +124,13 @@ pub struct SandboxServer {
     opening: Mutex<()>,
     record_lookup: std::sync::Arc<RecordLookup>,
     open_recorded: std::sync::Arc<OpenRecorded>,
+    open_selected: std::sync::Arc<OpenSelected>,
 }
 
 /// What the server reads once at startup.
 struct Startup {
     config: crate::config::Config,
-    project: Arc<Sandboxes>,
+    project: std::sync::OnceLock<Arc<Sandboxes>>,
 }
 
 impl Default for SandboxServer {
@@ -146,6 +149,7 @@ impl SandboxServer {
             opening: Mutex::new(()),
             record_lookup: std::sync::Arc::new(crate::orchestrator::recorded_tool),
             open_recorded: std::sync::Arc::new(crate::compose::open_recorded),
+            open_selected: std::sync::Arc::new(crate::compose::open),
         }
     }
 
@@ -160,12 +164,18 @@ impl SandboxServer {
         self
     }
 
-    /// The configuration and project, read once for the life of the server.
+    #[cfg(test)]
+    fn with_open_selected(mut self, open_selected: std::sync::Arc<OpenSelected>) -> Self {
+        self.open_selected = open_selected;
+        self
+    }
+
+    /// The configuration, read once for the life of the server.
     fn startup(&self) -> Result<&Startup, McpError> {
         let startup = if let Some(startup) = self.startup.get() {
             startup
         } else {
-            let startup = build_project()?;
+            let startup = build_startup()?;
             let _ = self.startup.set(startup);
             tracing::info!(
                 "the MCP server reads project and local configuration and consent once at startup; \
@@ -173,10 +183,6 @@ impl SandboxServer {
             );
             self.startup.get().expect("just set")
         };
-        let source = startup.project.source().clone();
-        self.projects()?
-            .entry(source)
-            .or_insert_with(|| Arc::clone(&startup.project));
         Ok(startup)
     }
 
@@ -194,12 +200,40 @@ impl SandboxServer {
             .map_err(|_| McpError::internal_error("the MCP project opener lock is poisoned", None))
     }
 
+    fn selected_project(&self, startup: &Startup) -> Result<Arc<Sandboxes>, McpError> {
+        if let Some(project) = startup.project.get() {
+            let mut projects = self.projects()?;
+            return Ok(projects
+                .entry(project.source().clone())
+                .or_insert_with(|| Arc::clone(project))
+                .clone());
+        }
+
+        let _opening = self.opening()?;
+        if let Some(project) = startup.project.get() {
+            let mut projects = self.projects()?;
+            return Ok(projects
+                .entry(project.source().clone())
+                .or_insert_with(|| Arc::clone(project))
+                .clone());
+        }
+        let project = (self.open_selected)(startup.config.clone())
+            .map(Arc::new)
+            .map_err(|error| map_contract(error.into()))?;
+        let source = project.source().clone();
+        let project = self.projects()?.entry(source).or_insert(project).clone();
+        let _ = startup.project.set(Arc::clone(&project));
+        Ok(project)
+    }
+
     /// The cached orchestrator for a named sandbox's complete recorded source.
     fn project_for(&self, sandbox: &str) -> Result<Arc<Sandboxes>, McpError> {
         let startup = self.startup()?;
-        let source = (self.record_lookup)(&startup.config, sandbox)
+        let Some(source) = (self.record_lookup)(&startup.config, sandbox)
             .map_err(|error| map_contract(error.into()))?
-            .unwrap_or_else(|| startup.project.source().clone());
+        else {
+            return self.selected_project(startup);
+        };
         let cached = { self.projects()?.get(&source).cloned() };
         if let Some(project) = cached {
             return Ok(project);
@@ -541,7 +575,7 @@ pub async fn run_stdio(backend: Option<String>) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-fn build_project() -> Result<Startup, McpError> {
+fn build_startup() -> Result<Startup, McpError> {
     let mut config = config_loader::load_final().map_err(map_config)?;
     if let Some(backend) = backend_override() {
         config.backend = Some(backend);
@@ -549,11 +583,9 @@ fn build_project() -> Result<Startup, McpError> {
     for notice in &config.notices {
         tracing::warn!("configuration: {notice}");
     }
-    let project =
-        crate::compose::open(config.clone()).map_err(|error| map_contract(error.into()))?;
     Ok(Startup {
         config,
-        project: Arc::new(project),
+        project: std::sync::OnceLock::new(),
     })
 }
 
@@ -1587,18 +1619,114 @@ mod tests {
         record_lookup: Arc<RecordLookup>,
         open_recorded: Arc<OpenRecorded>,
     ) -> SandboxServer {
-        let server = SandboxServer::new().with_record_hooks(record_lookup, open_recorded);
+        let mut server = SandboxServer::new().with_record_hooks(record_lookup, open_recorded);
+        let project = Arc::new(project);
+        let source = project.source().clone();
+        let startup_project = std::sync::OnceLock::new();
+        assert!(
+            startup_project.set(Arc::clone(&project)).is_ok(),
+            "test startup project is installed once"
+        );
         assert!(
             server
                 .startup
                 .set(Startup {
                     config,
-                    project: Arc::new(project),
+                    project: startup_project,
                 })
                 .is_ok(),
             "test startup is installed once"
         );
         server
+            .projects
+            .get_mut()
+            .expect("test project cache")
+            .insert(source, project);
+        server
+    }
+
+    #[test]
+    fn project_for_reads_a_record_without_opening_the_selected_backend() {
+        for selected in [None, Some("unsupported")] {
+            let record_lookup: Arc<RecordLookup> =
+                Arc::new(|_config, _name| Ok(Some(RecordedSource::Jj)));
+            let open_recorded: Arc<OpenRecorded> =
+                Arc::new(|config, source| Ok(test_project(config, source)));
+            let attempts = Arc::new(Mutex::new(0));
+            let attempts_by_opener = Arc::clone(&attempts);
+            let open_selected: Arc<OpenSelected> = Arc::new(move |_config| {
+                *attempts_by_opener.lock().expect("selected attempts") += 1;
+                Err(crate::domain::SandboxError::Config(
+                    "the selected backend must not open for a recorded sandbox".to_string(),
+                ))
+            });
+            let server = SandboxServer::new()
+                .with_record_hooks(record_lookup, open_recorded)
+                .with_open_selected(open_selected);
+            assert!(
+                server
+                    .startup
+                    .set(Startup {
+                        config: Config {
+                            vcs_tool: selected.map(str::to_string),
+                            ..Config::default()
+                        },
+                        project: std::sync::OnceLock::new(),
+                    })
+                    .is_ok(),
+                "config-only startup"
+            );
+
+            let project = server.project_for("demo").expect("recorded project");
+            assert_eq!(project.source(), &RecordedSource::Jj);
+            assert_eq!(*attempts.lock().expect("selected attempts"), 0);
+            assert!(
+                server
+                    .startup
+                    .get()
+                    .expect("startup")
+                    .project
+                    .get()
+                    .is_none(),
+                "the selected project stays unbuilt"
+            );
+        }
+    }
+
+    #[test]
+    fn project_for_builds_the_selected_backend_lazily_for_a_new_name() {
+        let source = RecordedSource::Git {
+            mode: ScmMode::Direct,
+        };
+        let record_lookup: Arc<RecordLookup> = Arc::new(|_config, _name| Ok(None));
+        let open_recorded: Arc<OpenRecorded> =
+            Arc::new(|_config, _source| panic!("a new name has no recorded backend to open"));
+        let attempts = Arc::new(Mutex::new(0));
+        let attempts_by_opener = Arc::clone(&attempts);
+        let open_selected: Arc<OpenSelected> = Arc::new(move |config| {
+            *attempts_by_opener.lock().expect("selected attempts") += 1;
+            Ok(test_project(config, source.clone()))
+        });
+        let server = SandboxServer::new()
+            .with_record_hooks(record_lookup, open_recorded)
+            .with_open_selected(open_selected);
+        assert!(
+            server
+                .startup
+                .set(Startup {
+                    config: create_test_config("git"),
+                    project: std::sync::OnceLock::new(),
+                })
+                .is_ok(),
+            "config-only startup"
+        );
+
+        let first = server.project_for("fresh").expect("selected project");
+        let second = server
+            .project_for("another")
+            .expect("cached selected project");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(*attempts.lock().expect("selected attempts"), 1);
     }
 
     #[test]
@@ -1683,7 +1811,13 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{}: {error}", case.description));
             let expected_source = case.opened.as_ref().unwrap_or(&case.startup);
             assert_eq!(project.source(), expected_source, "{}", case.description);
-            let startup_project = &server.startup.get().expect("startup").project;
+            let startup_project = server
+                .startup
+                .get()
+                .expect("startup")
+                .project
+                .get()
+                .expect("startup project");
             assert_eq!(
                 Arc::ptr_eq(&project, startup_project),
                 case.opened.is_none(),
@@ -1715,7 +1849,15 @@ mod tests {
                 ("jj", RecordedSource::Jj),
             ],
         );
-        let startup = Arc::clone(&server.startup.get().expect("startup").project);
+        let startup = Arc::clone(
+            server
+                .startup
+                .get()
+                .expect("startup")
+                .project
+                .get()
+                .expect("startup project"),
+        );
 
         let direct_first = server.project_for("direct").expect("direct project");
         let remote_first = server.project_for("remote").expect("remote project");
@@ -1768,7 +1910,15 @@ mod tests {
         let config = create_test_config("git");
         let project = test_project(config.clone(), source);
         let server = server_with_startup(config, project, record_lookup, open_recorded);
-        let startup = Arc::clone(&server.startup.get().expect("startup").project);
+        let startup = Arc::clone(
+            server
+                .startup
+                .get()
+                .expect("startup")
+                .project
+                .get()
+                .expect("startup project"),
+        );
 
         let missing = server.project_for("demo").expect("startup for missing");
         assert!(Arc::ptr_eq(&missing, &startup));
