@@ -612,6 +612,11 @@ async fn restoring_a_paused_copied_sandbox_defers_its_workspace() {
         vcs.restored(),
         vec![("branch".to_string(), "target".to_string())]
     );
+    let pending = current_record(records.path(), "demo");
+    assert!(
+        pending.restore.is_some(),
+        "a deferred restore keeps its journal so a retry applies it"
+    );
 }
 
 fn record(name: &str, backend: &str) -> StoredSandbox {
