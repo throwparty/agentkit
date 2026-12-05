@@ -3347,6 +3347,40 @@ mod seam_tests {
     }
 
     #[tokio::test]
+    async fn an_upload_reports_success_when_its_snapshot_fails() {
+        let records = TempDir::new().expect("records");
+        let backend = Arc::new(TestBackend::new());
+        let vcs = Arc::new(
+            TestVcs::new()
+                .with_observed_tree("edited")
+                .failing_snapshot(),
+        );
+        let sandboxes = orchestrator_vcs(records.path(), backend.clone(), vcs.clone());
+        sandboxes.create("demo").await.expect("create");
+        let source = TempDir::new().expect("source");
+        std::fs::write(source.path().join("file.txt"), "upload\n").expect("source content");
+
+        let performed = sandboxes
+            .upload("demo", source.path(), "/sandbox")
+            .await
+            .expect("the upload itself succeeds");
+
+        assert_eq!(performed.value, ());
+        assert!(
+            performed
+                .recording_error()
+                .is_some_and(|error| error.contains("refused the snapshot")),
+            "the recording failure is reported separately"
+        );
+        assert!(performed.block().is_none());
+        let read = sandboxes
+            .exec("demo", &["cat /sandbox/file.txt".to_string()])
+            .await
+            .expect("the uploaded file is present");
+        assert_eq!(read.value.stdout, "upload\n");
+    }
+
+    #[tokio::test]
     async fn a_divergence_records_pending_and_holds_the_branch() {
         let records = TempDir::new().expect("records");
         let backend = Arc::new(TestBackend::new());
