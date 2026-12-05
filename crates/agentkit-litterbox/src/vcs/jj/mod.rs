@@ -290,12 +290,29 @@ impl JjVcs {
         )?))
     }
 
+    fn read_legacy_sandbox(&self, sandbox: &str) -> Result<Revision, Error> {
+        Ok(Revision::new(ops::git(
+            self.runner(),
+            &self.root,
+            &["rev-parse", &legacy_sandbox_ref(sandbox)],
+        )?))
+    }
+
     /// Read or migrate the saved revision while the caller holds the clone lock.
     fn sandbox_tip_locked(&self, workspace: &Workspace) -> Result<Revision, Error> {
         let sandbox = sandbox_of(workspace);
         match self.read_sandbox(sandbox) {
             Ok(revision) => Ok(revision),
             Err(_) => {
+                if let Ok(saved) = self.read_legacy_sandbox(sandbox) {
+                    self.write_sandbox(sandbox, saved.as_str())?;
+                    ops::git(
+                        self.runner(),
+                        &self.root,
+                        &["update-ref", "-d", &legacy_sandbox_ref(sandbox)],
+                    )?;
+                    return Ok(saved);
+                }
                 let target = self.workspace(sandbox);
                 if target.is_dir() {
                     let saved = self.working_copy_tip(workspace)?;
@@ -341,6 +358,10 @@ fn synced_ref(sandbox: &str) -> String {
 
 /// The saved sandbox revision, kept apart from the workspace's mutable `@`.
 fn sandbox_ref(sandbox: &str) -> String {
+    format!("refs/litterbox/workspaces/{sandbox}")
+}
+
+fn legacy_sandbox_ref(sandbox: &str) -> String {
     format!("refs/litterbox/sandbox/{sandbox}")
 }
 
@@ -909,6 +930,11 @@ impl Vcs for JjVcs {
             &self.root,
             &["update-ref", "-d", &sandbox_ref(sandbox)],
         );
+        let _ = ops::git(
+            self.runner(),
+            &self.root,
+            &["update-ref", "-d", &legacy_sandbox_ref(sandbox)],
+        );
         Ok(())
     }
 
@@ -1179,19 +1205,9 @@ impl Vcs for JjVcs {
             let tip = self.tip(workspace)?;
             self.write_synced(sandbox, tip.as_str())?;
         }
-        if ops::git(
-            self.runner(),
-            &self.root,
-            &["rev-parse", "--verify", &sandbox_ref(sandbox)],
-        )
-        .is_err()
-        {
-            // A clone that predates the saved ref stored the sandbox baseline
-            // in the workspace's `@`; migrate that revision rather than the
-            // shared tip, or the next snapshot would drop the sandbox's work.
-            let saved = self.working_copy_tip(workspace)?;
-            self.write_sandbox(sandbox, saved.as_str())?;
-        }
+        // Migrate either the previous ref layout or the workspace's mutable
+        // `@` before a snapshot relies on the durable baseline.
+        self.sandbox_tip_locked(workspace)?;
         Ok(())
     }
 
@@ -2516,6 +2532,37 @@ mod tests {
         vcs.ensure_refs(&workspace).expect("migrate");
 
         assert_eq!(vcs.sandbox_tip(&workspace).expect("saved"), working);
+    }
+
+    #[test]
+    fn the_previous_saved_ref_layout_migrates_to_workspaces() {
+        unsafe {
+            std::env::set_var("JJ_USER", "Test");
+            std::env::set_var("JJ_EMAIL", "test@example.com");
+        }
+
+        let host = repository();
+        let data = TempDir::new().expect("data");
+        let root = data.path().join("clone");
+        let vcs = JjVcs::open_at(root.clone(), host.path().to_path_buf()).expect("backend");
+        let workspace = vcs.prepare("demo").expect("prepare").workspace;
+        let saved = vcs.sandbox_tip(&workspace).expect("saved");
+        let current = super::sandbox_ref("demo");
+        let legacy = super::legacy_sandbox_ref("demo");
+        super::ops::git(&runner(), &root, &["update-ref", &legacy, saved.as_str()])
+            .expect("write the legacy ref");
+        super::ops::git(&runner(), &root, &["update-ref", "-d", &current])
+            .expect("remove the current ref");
+
+        assert_eq!(vcs.sandbox_tip(&workspace).expect("migrate"), saved);
+        assert_eq!(
+            super::ops::git(&runner(), &root, &["rev-parse", &current]).expect("current ref"),
+            saved.as_str()
+        );
+        assert!(
+            super::ops::git(&runner(), &root, &["rev-parse", &legacy]).is_err(),
+            "the legacy ref is removed"
+        );
     }
 
     #[test]
