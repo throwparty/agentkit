@@ -622,7 +622,8 @@ impl<'a> Reconciler<'a> {
 
         let entries = tree_entries(staging.path())
             .map_err(|error| Error::failed(format!("could not read staged entries: {error}")))?;
-        let command = replacement_command(&path, &incoming, &deleted, &entries, &symlinks);
+        let steps = replacement_steps(&deleted, &entries, &symlinks);
+        let command = replacement_command(&path, &incoming, &steps);
         let execution = self
             .selected
             .core()
@@ -728,90 +729,76 @@ fn tree_entries(root: &Path) -> std::io::Result<Vec<(bool, PathBuf)>> {
     Ok(found)
 }
 
-/// Build one positional-argument replacement script. Paths and link targets
-/// never become shell source.
-fn replacement_command(
-    root: &str,
-    incoming: &str,
+/// The script that applies a replacement inside the sandbox.
+const REPLACEMENT: &str = include_str!("replacement.sh");
+
+/// One instruction for [`REPLACEMENT`], in the order it must run.
+enum Replacement {
+    /// A path the target tree does not hold.
+    Absent(PathBuf),
+    /// A directory the target tree holds.
+    Directory(PathBuf),
+    /// A regular file the target tree holds.
+    File(PathBuf),
+    /// A symbolic link the target tree holds, and its target.
+    Link(PathBuf, PathBuf),
+}
+
+impl Replacement {
+    /// Append the instruction to the script's argument list.
+    fn append_to(&self, command: &mut Vec<String>) {
+        let (operation, relative, target) = match self {
+            Self::Absent(relative) => ("absent", relative, None),
+            Self::Directory(relative) => ("directory", relative, None),
+            Self::File(relative) => ("file", relative, None),
+            Self::Link(relative, target) => ("link", relative, Some(target)),
+        };
+        command.push(operation.to_string());
+        command.push(relative.to_string_lossy().into_owned());
+        if let Some(target) = target {
+            command.push(target.to_string_lossy().into_owned());
+        }
+    }
+}
+
+/// The instructions that turn the old tree into the staged one.
+fn replacement_steps(
     deleted: &[PathBuf],
     entries: &[(bool, PathBuf)],
     symlinks: &[(PathBuf, PathBuf)],
-) -> Vec<String> {
-    const SCRIPT: &str = r#"
-set -eu
-root=$1
-incoming=$2
-deleted_count=$3
-entry_count=$4
-link_count=$5
-shift 5
-mkdir -p -- "$incoming"
-i=0
-while [ "$i" -lt "$deleted_count" ]; do
-    relative=$1
-    shift
-    rm -rf -- "$root/$relative"
-    parent=$(dirname -- "$relative")
-    while [ "$parent" != "." ] && [ "$parent" != "/" ]; do
-        rmdir -- "$root/$parent" 2>/dev/null || true
-        parent=$(dirname -- "$parent")
-    done
-    i=$((i + 1))
-done
-i=0
-while [ "$i" -lt "$entry_count" ]; do
-    kind=$1
-    relative=$2
-    shift 2
-    if [ "$kind" = "directory" ]; then
-        if [ -L "$root/$relative" ] || [ -f "$root/$relative" ]; then
-            rm -rf -- "$root/$relative"
-        fi
-        mkdir -p -- "$root/$relative"
-    else
-        rm -rf -- "$root/$relative"
-        mkdir -p -- "$(dirname -- "$root/$relative")"
-    fi
-    i=$((i + 1))
-done
-cp -a -- "$incoming/." "$root/"
-i=0
-while [ "$i" -lt "$link_count" ]; do
-    relative=$1
-    target=$2
-    shift 2
-    rm -rf -- "$root/$relative"
-    mkdir -p -- "$(dirname -- "$root/$relative")"
-    ln -s -- "$target" "$root/$relative"
-    i=$((i + 1))
-done
-for stale in "$root"/.litterbox-incoming-*; do
-    if [ -e "$stale" ]; then
-        rm -rf -- "$stale"
-    fi
-done
-"#;
-    let mut command = vec![
-        "sh".to_string(),
-        "-c".to_string(),
-        SCRIPT.to_string(),
+) -> Vec<Replacement> {
+    let mut steps = Vec::with_capacity(deleted.len() + entries.len() + symlinks.len());
+    steps.extend(deleted.iter().cloned().map(Replacement::Absent));
+    steps.extend(entries.iter().map(|(directory, relative)| {
+        if *directory {
+            Replacement::Directory(relative.clone())
+        } else {
+            Replacement::File(relative.clone())
+        }
+    }));
+    steps.extend(
+        symlinks
+            .iter()
+            .map(|(relative, target)| Replacement::Link(relative.clone(), target.clone())),
+    );
+    steps
+}
+
+/// Build the argv that runs [`REPLACEMENT`] over the workspace.
+///
+/// Every path and link target is passed as its own argument, so none of them
+/// becomes shell source.
+fn replacement_command(root: &str, incoming: &str, steps: &[Replacement]) -> Vec<String> {
+    let mut command = vec!["sh".to_string(), "-c".to_string()];
+    command.extend([
+        REPLACEMENT.to_string(),
+        // The word after the script is the shell's `$0`.
         "litterbox-replace".to_string(),
         root.to_string(),
         incoming.to_string(),
-        deleted.len().to_string(),
-        entries.len().to_string(),
-        symlinks.len().to_string(),
-    ];
-    for relative in deleted {
-        command.push(relative.to_string_lossy().into_owned());
-    }
-    for (directory, relative) in entries {
-        command.push(if *directory { "directory" } else { "file" }.to_string());
-        command.push(relative.to_string_lossy().into_owned());
-    }
-    for (relative, target) in symlinks {
-        command.push(relative.to_string_lossy().into_owned());
-        command.push(target.to_string_lossy().into_owned());
+    ]);
+    for step in steps {
+        step.append_to(&mut command);
     }
     command
 }
@@ -1153,30 +1140,36 @@ mod tests {
         let deleted = PathBuf::from("dir/a; rm -rf /");
         let link = PathBuf::from("link");
         let target = PathBuf::from("$(touch /tmp/injected)");
-        let command = replacement_command(
-            "/work space",
-            "/work space/.litterbox-incoming-1",
+        let steps = replacement_steps(
             std::slice::from_ref(&deleted),
             &[],
             &[(link.clone(), target.clone())],
         );
+        let command = replacement_command(
+            "/work space",
+            "/work space/.litterbox-incoming-1",
+            &steps,
+        );
 
         assert!(!command[2].contains("rm -rf /"));
         assert!(!command[2].contains("$(touch"));
-        assert_eq!(command[3], "litterbox-replace");
         assert_eq!(
-            &command[4..9],
-            [
-                "/work space",
-                "/work space/.litterbox-incoming-1",
-                "1",
-                "0",
-                "1"
-            ]
+            &command[..4],
+            ["sh", "-c", REPLACEMENT, "litterbox-replace"]
         );
         assert_eq!(
-            &command[9..],
-            ["dir/a; rm -rf /", "link", "$(touch /tmp/injected)"]
+            &command[4..6],
+            ["/work space", "/work space/.litterbox-incoming-1"]
+        );
+        assert_eq!(
+            &command[6..],
+            [
+                "absent",
+                "dir/a; rm -rf /",
+                "link",
+                "link",
+                "$(touch /tmp/injected)"
+            ]
         );
     }
 
@@ -1209,12 +1202,11 @@ mod tests {
         assert_eq!(symlinks.len(), 2);
         assert!(!incoming.join("file-to-link").exists());
         let entries = tree_entries(&incoming).expect("entries");
+        let steps = replacement_steps(&[PathBuf::from("obsolete.txt")], &entries, &symlinks);
         let command = replacement_command(
             root.to_str().expect("root utf8"),
             incoming.to_str().expect("incoming utf8"),
-            &[PathBuf::from("obsolete.txt")],
-            &entries,
-            &symlinks,
+            &steps,
         );
         let output = std::process::Command::new(&command[0])
             .args(&command[1..])
