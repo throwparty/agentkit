@@ -27,7 +27,7 @@ pub(super) const PATH_PARAM: ParamDoc = ParamDoc {
     description: "Path inside the sandbox.",
 };
 
-pub(super) const TOOL_DOCS: &[ToolDoc] = &[
+pub(crate) const TOOL_DOCS: &[ToolDoc] = &[
     ToolDoc {
         name: "sandbox-create",
         description: "Create a new sandbox based on the current repository HEAD.",
