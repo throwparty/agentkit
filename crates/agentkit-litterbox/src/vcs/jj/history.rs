@@ -4,8 +4,8 @@ use std::path::Path;
 use crate::process::CommandRunner;
 use crate::vcs::{HistoryStep, Revision};
 
-use super::Error;
 use super::ops;
+use crate::vcs::Error;
 
 /// How many operations to inspect before reporting that the log is capped.
 const MAX_OPERATIONS: usize = 10_000;
