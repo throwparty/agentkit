@@ -200,5 +200,4 @@ impl Sandboxes {
 mod support;
 
 #[cfg(test)]
-#[cfg(test)]
-mod seam_tests;
+mod tests;

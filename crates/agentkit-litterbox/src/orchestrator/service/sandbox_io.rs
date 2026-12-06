@@ -7,7 +7,7 @@ use super::Sandboxes;
 
 /// The operations the file and command tools need, addressed by sandbox name.
 ///
-/// This is the seam the MCP tools are written against: the orchestrator
+/// The MCP tools are written against this trait: the orchestrator
 /// implements it, and tests implement it without a repository or a daemon.
 pub trait SandboxIo {
     /// Run a command.

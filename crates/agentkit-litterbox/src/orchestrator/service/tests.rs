@@ -1426,7 +1426,7 @@ async fn a_bound_sandbox_hides_the_vcs_metadata_from_a_real_bubblewrap_sandbox()
 /// CI runs on a runner whose AppArmor policy blocks unprivileged user
 /// namespaces, so a bubblewrap create refuses as `Unavailable` rather than
 /// starting. The host suites already skip with the requirement named
-/// instead of failing; this is the same rule for the seam tests.
+/// instead of failing; the same rule applies here.
 async fn created_or_skip(sandboxes: &Sandboxes) -> bool {
     match sandboxes.create("demo").await {
         Ok(_) => true,

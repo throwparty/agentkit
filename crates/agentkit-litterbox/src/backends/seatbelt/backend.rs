@@ -25,7 +25,7 @@ use crate::sandbox::contract::{
 use crate::sandbox::facets::Lifecycle;
 use crate::sandbox::report::{Capability, Check, Readiness, State};
 
-/// The Seatbelt backend, over a host seam.
+/// The Seatbelt backend, generic over the host trait.
 pub(crate) struct SeatbeltBackend {
     settings: Settings,
     host: SharedHost,
