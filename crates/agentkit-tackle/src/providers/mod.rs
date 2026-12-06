@@ -1,6 +1,6 @@
 //! The model provider abstraction: the tackle-owned `ModelProvider` trait
-//! and the model-seam types (chat messages, tool definitions, requests,
-//! responses, errors) that cross it. Implementations live in per-wire-format
+//! and the types that cross it (chat messages, tool definitions, requests,
+//! responses, errors). Implementations live in per-wire-format
 //! submodules.
 //!
 //! This module is declarations and re-exports only.

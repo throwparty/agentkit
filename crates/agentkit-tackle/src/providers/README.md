@@ -1,12 +1,12 @@
 # providers
 
 The model provider abstraction: the trait the agent loop talks to, the
-model-seam types that cross it, and the per-wire-format implementations.
+types that cross it, and the per-wire-format implementations.
 
 ## What lives here
 
 ```
-mod.rs                       ModelProvider trait + model-seam types:
+mod.rs                       ModelProvider trait + model provider types:
                              ChatRole, ChatMessage, ModelToolCall,
                              ToolDefinition, ToolCallOutcome, ModelRequest,
                              ModelUsage, ModelResponse, ModelError

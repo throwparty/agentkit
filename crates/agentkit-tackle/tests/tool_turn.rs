@@ -1,5 +1,5 @@
 //! E2E tool-turn suite: one scripted-model
-//! session driving the seams the unit suite cannot reach (plan:
+//! session driving the paths the unit suite cannot reach (plan:
 //! `adrs/2026-09-17-tackle/e2e-tests-plan.md`).
 //!
 //! The scenario runs over both transports — stdio (a spawned agent) and
@@ -22,7 +22,7 @@
 //! by their argument marker — round 3 asks for `E2E-MARKER-VETO`, which
 //! the `[scripts.veto]` `pre_tool_use` policy denies with a reason.
 //!
-//! Expected red list on first run (the four product seams plus the
+//! Expected red list on first run (the four unwired product paths plus the
 //! unwired `/name` expansion) is aggregated into one failure report —
 //! every assertion below records instead of aborting, so a single run
 //! exposes the whole list.
@@ -215,7 +215,7 @@ impl Respond for ScriptedModel {
         }
 
         // Rule 4: anything else (including `/greet World` before the
-        // expansion seam is wired — A10 asserts on the request body).
+        // expansion is wired, A10 asserts on the request body).
         Self::answer(&body, "ok")
     }
 }

@@ -1,4 +1,4 @@
-//! The model-seam types: chat messages, tool definitions, requests, responses, errors, and the ModelProvider trait.
+//! The model provider types: chat messages, tool definitions, requests, responses, errors, and the ModelProvider trait.
 
 use std::future::Future;
 
@@ -176,7 +176,7 @@ pub enum ModelError {
     Context(String),
 }
 
-/// The model seam: tackle owns this trait; rig-core hides behind it.
+/// The model provider trait: tackle owns it; rig-core hides behind it.
 pub trait ModelProvider: Send + Sync {
     /// Streaming completion: `on_text_delta` fires per text delta and
     /// `on_thought_delta` per reasoning/thought delta as they arrive (the
