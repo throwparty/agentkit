@@ -5047,7 +5047,7 @@ __metadata:
     react: "npm:^19.3.1"
     react-dom: "npm:^19.3.1"
     typescript: "npm:~6.0.3"
-    vscode-jsonrpc: "npm:10.0.0"
+    vscode-jsonrpc: "npm:10.0.2"
     vscode-languageserver-types: "npm:3.18.6"
   languageName: unknown
   linkType: soft
@@ -15227,10 +15227,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vscode-jsonrpc@npm:10.0.0":
-  version: 10.0.0
-  resolution: "vscode-jsonrpc@npm:10.0.0"
-  checksum: 10c0/c8a4b44d753e850bc61686c45eeb43d894d14751c6074ea3fa97d44903b01e4ffb498028d20468ade6ace4fe4555ba6ee764a2d1af50bdaed175c8be00449cab
+"vscode-jsonrpc@npm:10.0.2":
+  version: 10.0.2
+  resolution: "vscode-jsonrpc@npm:10.0.2"
+  checksum: 10c0/de7dd49c8915ff99171eace13ded720189504e4a9aecbf5a085d0752db7feb7c342aa1a002e18222fda2122c39d02c79c09dc6c7f37c5d0c9ef3d3284790aac6
   languageName: node
   linkType: hard
 
