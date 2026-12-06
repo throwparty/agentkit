@@ -711,11 +711,9 @@ async fn run_compaction(
             SessionUpdate::UsageUpdate(update),
         ));
     }
-    let update = CompactionUpdate::new(
-        CompactionId::new(uuid::Uuid::new_v4().to_string()),
-        CompactionStatus::Completed,
-    )
-    .summary(vec![ContentBlock::Text(TextContent::new(note))]);
+    let update = CompactionUpdate::new(CompactionId::new(uuid::Uuid::new_v4().to_string()))
+        .status(CompactionStatus::Completed)
+        .summary(vec![ContentBlock::Text(TextContent::new(note))]);
     let _ = cx.send_notification(UpdateSessionNotification::new(
         wire_session.clone(),
         SessionUpdate::CompactionUpdate(update),

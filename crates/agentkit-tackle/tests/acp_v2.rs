@@ -2,7 +2,7 @@
 //! a streamed prompt turn with the foreground state machine, and the
 //! v1/v2 boundary.
 
-use agentkit_tackle::agent_client_protocol::schema::ProtocolVersion;
+use agentkit_tackle::agent_client_protocol::schema::{IndexMap, ProtocolVersion};
 use agentkit_tackle::agent_client_protocol::v2::schema as v2;
 use agentkit_tackle::agent_client_protocol::{
     on_receive_notification, v1::ConnectionTo, v2::ConnectionTo as V2ConnectionTo, AcpAgent, Agent,
@@ -91,7 +91,7 @@ enum Seen {
     Running,
     Idle(Option<v2::StopReason>),
     AgentText(String),
-    Compaction(v2::CompactionStatus),
+    Compaction(Option<v2::CompactionStatus>),
     ToolText(String),
 }
 
@@ -159,7 +159,7 @@ async fn v2_session_lifecycle_and_prompt_drive_a_turn() {
                         seen.push(Seen::Idle(idle.stop_reason.clone()));
                     }
                     v2::SessionUpdate::CompactionUpdate(update) => {
-                        seen.push(Seen::Compaction(update.status.clone()));
+                        seen.push(Seen::Compaction(update.status.clone().take()));
                     }
                     _ => {}
                 }
@@ -308,7 +308,7 @@ async fn wait_for_compaction(seen: &Arc<Mutex<Vec<Seen>>>) -> Option<v2::Compact
             .iter()
             .find(|entry| matches!(entry, Seen::Compaction(_)))
         {
-            return Some(status.clone());
+            return status.clone();
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
@@ -405,7 +405,7 @@ async fn v2_compaction_emits_a_completed_compaction_update() {
                         handler
                             .lock()
                             .unwrap()
-                            .push(Seen::Compaction(update.status.clone()));
+                            .push(Seen::Compaction(update.status.clone().take()));
                     }
                     v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(idle)) => {
                         handler
@@ -2046,11 +2046,10 @@ async fn v2_elicitation_reaches_the_client_and_returns_to_the_tool() {
                     .lock()
                     .unwrap()
                     .push(request.message.clone());
-                let mut content = std::collections::BTreeMap::new();
-                content.insert(
+                let content = IndexMap::from([(
                     "name".to_owned(),
                     v2::ElicitationContentValue::String("tackle".to_owned()),
-                );
+                )]);
                 responder.respond(v2::CreateElicitationResponse::new(
                     v2::ElicitationAction::Accept(
                         v2::ElicitationAcceptAction::new().content(content),
