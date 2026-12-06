@@ -5,7 +5,7 @@
 //! budgets).
 
 /// The class of a provider failure, from the error's text. rig's typed
-/// errors flatten to strings at the ModelError seam, so classification
+/// errors flatten to strings at ModelError, so classification
 /// sniffs the message — pragmatic and monotonic across providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureClass {

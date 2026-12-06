@@ -47,9 +47,9 @@ pub struct ContextUsage {
 }
 
 /// A rough token estimate from raw context bytes: about four bytes per
-/// token. The single conversion point for every bytes-vs-tokens seam
-/// (usage snapshots, the model-switch auto-compaction trigger, script
-/// context usage) so they never disagree.
+/// token. Every caller that converts bytes to tokens (usage snapshots,
+/// the model-switch auto-compaction trigger, script context usage) goes
+/// through here, so they never disagree.
 pub fn estimate_tokens(bytes: u64) -> u64 {
     bytes / 4
 }
@@ -68,9 +68,10 @@ pub trait CompletionSink: Send + Sync {
     fn take(&self, session: &SessionId) -> Option<Completion>;
 }
 
-/// Surfaces a script-driven model call to the client. A narrow
-/// seam: the script loop gets one-way notification authority only, never
-/// the connection (which also carries client requests).
+/// Surfaces a script-driven model call to the client.
+///
+/// A narrow channel: the script loop gets one-way notification authority
+/// only, never the connection (which also carries client requests).
 pub trait NoticeSink: Send + Sync {
     /// A script issued a model call for `session`.
     fn script_model_call(&self, session: &SessionId);
@@ -112,7 +113,7 @@ impl CompletionSink for LoopPendingCompletions {
     }
 }
 
-/// The seam between the script host and the session engine: history
+/// The boundary between the script host and the session engine: history
 /// search, fork, prompt, compaction recording, titling.
 pub trait SessionAccess: Send + Sync {
     /// The session's kind — the depth-one rule reads it.

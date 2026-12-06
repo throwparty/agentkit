@@ -9,7 +9,7 @@ use agent_client_protocol::v1::schema::{
 
 /// The notice sink for a live connection: a script-driven model call
 /// becomes a session notice when the client advertised the notices
-/// capability. A narrow seam — one-way notification only, never
+/// capability. A narrow channel: one-way notification only, never
 /// the connection, so the script loop cannot issue client requests.
 struct ConnectionNotices {
     cx: agent_client_protocol::v1::ConnectionTo<agent_client_protocol::Client>,

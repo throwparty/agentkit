@@ -932,7 +932,7 @@ data: {not json}
         assert_eq!(texts, ["partial tex"], "the partial text is persisted");
     }
 
-    /// Runs one turn, collecting retry cards (the retry seam's shape).
+    /// Runs one turn, collecting retry cards (the retry path's shape).
     async fn retry_completion(
         provider: &RigProvider,
         model: &str,

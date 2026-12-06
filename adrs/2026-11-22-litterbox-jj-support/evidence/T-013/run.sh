@@ -24,8 +24,8 @@ run_test() {
 
 : > "$OUT/jj-lifecycle.txt"
 run_test "$OUT/jj-lifecycle.txt" compose::tests::jj_orchestrator_snapshots_restores_and_adopts_history
-run_test "$OUT/jj-lifecycle.txt" orchestrator::service::seam_tests::a_divergence_records_pending_and_holds_the_branch
-run_test "$OUT/jj-lifecycle.txt" orchestrator::service::seam_tests::a_conflicted_shared_tip_refuses_before_the_workspace_is_touched
+run_test "$OUT/jj-lifecycle.txt" orchestrator::service::tests::a_divergence_records_pending_and_holds_the_branch
+run_test "$OUT/jj-lifecycle.txt" orchestrator::service::tests::a_conflicted_shared_tip_refuses_before_the_workspace_is_touched
 run_test "$OUT/jj-lifecycle.txt" vcs::jj::tests::staging_matches_merge_tree_and_discards
 
 : > "$OUT/git-direct.txt"
