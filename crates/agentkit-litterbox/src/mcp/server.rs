@@ -1,4 +1,4 @@
-//! The MCP server: startup, project resolution and the handler seam.
+//! The MCP server: startup, project resolution and the request handlers.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
