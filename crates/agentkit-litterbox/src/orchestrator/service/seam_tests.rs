@@ -666,7 +666,9 @@ fn current_record(records: &Path, name: &str) -> StoredSandbox {
 
 fn test_lock_policy(timeout: std::time::Duration) -> crate::orchestrator::lock::Policy {
     crate::orchestrator::lock::Policy {
-        timeout,
+        // A child forked while another thread held the lock's descriptor keeps
+        // the flock alive until it execs, so no wait here can be zero length.
+        timeout: timeout.max(std::time::Duration::from_millis(50)),
         retry_interval: std::time::Duration::from_millis(1),
         contention_warning: std::time::Duration::from_millis(1),
     }
@@ -679,6 +681,14 @@ where
     let waker = std::task::Waker::noop();
     let mut context = std::task::Context::from_waker(waker);
     assert!(future.poll(&mut context).is_pending());
+}
+
+/// Wait for a gated backend operation, failing rather than hanging when the
+/// operation returns before it reaches the gate.
+async fn gated_started(gate: &crate::testing::Gate) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), gate.started())
+        .await
+        .expect("the gated operation reached the gate");
 }
 
 fn orchestrator_vcs(
@@ -2984,7 +2994,7 @@ async fn create_on_missing_holds_one_guard_and_repairs_only_once() {
         let sandboxes = sandboxes.clone();
         tokio::spawn(async move { sandboxes.create("demo").await })
     };
-    create_gate.started().await;
+    gated_started(&create_gate).await;
     create_gate.release();
     initial.await.expect("join").expect("initial create");
     backend.mark_missing("demo");
@@ -2993,7 +3003,7 @@ async fn create_on_missing_holds_one_guard_and_repairs_only_once() {
         let sandboxes = sandboxes.clone();
         tokio::spawn(async move { sandboxes.create("demo").await })
     };
-    create_gate.started().await;
+    gated_started(&create_gate).await;
     let mut second = Box::pin(sandboxes.create("demo"));
     assert_pending(second.as_mut());
     create_gate.release();
@@ -3162,7 +3172,7 @@ async fn pause_and_resume_exclude_running_exec() {
             let sandboxes = sandboxes.clone();
             tokio::spawn(async move { sandboxes.exec("demo", &["true".to_string()]).await })
         };
-        exec_gate.started().await;
+        gated_started(&exec_gate).await;
         let mut waiting = Box::pin(async {
             match operation {
                 "pause" => sandboxes.pause("demo").await,
@@ -3211,7 +3221,7 @@ async fn delete_and_pause_time_out_instead_of_interleaving_with_gated_exec() {
         let sandboxes = sandboxes.clone();
         tokio::spawn(async move { sandboxes.exec("demo", &["true".to_string()]).await })
     };
-    exec_gate.started().await;
+    gated_started(&exec_gate).await;
 
     let deleted = sandboxes
         .delete("demo", DeleteGuards::ALL)
@@ -3280,7 +3290,7 @@ async fn exec_hold_is_observable_and_delete_waits_for_the_post_command_snapshot(
         let sandboxes = sandboxes.clone();
         tokio::spawn(async move { sandboxes.exec("demo", &["true".to_string()]).await })
     };
-    exec_gate.started().await;
+    gated_started(&exec_gate).await;
     let mut deleting = Box::pin(sandboxes.delete("demo", DeleteGuards::ALL));
     assert_pending(deleting.as_mut());
     assert!(
