@@ -266,6 +266,12 @@ enum FileLock {
     Contended,
 }
 
+/// Try to take the file lock without blocking.
+///
+/// The lock belongs to the open file description, so a process forked while the
+/// descriptor was open shares it and keeps it alive until it execs. A guard that
+/// has just been dropped therefore does not make the lock immediately free, and
+/// callers have to retry rather than assume a single attempt can succeed.
 fn open_and_try_lock(path: &Path) -> Result<FileLock, Error> {
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -520,7 +526,15 @@ mod tests {
                 Event::Waiting,
             ]
         );
-        assert_eq!(phases[4], Event::Acquired);
+        // A child forked while another thread held the lock's descriptor keeps
+        // the flock alive until it execs, so the second wait can contend before
+        // it acquires.
+        let retries = phases[4..]
+            .iter()
+            .take_while(|phase| **phase == Event::Contended)
+            .count();
+        assert_eq!(phases[4 + retries], Event::Acquired);
+        assert_eq!(phases.len(), 4 + retries + 2);
         assert!(matches!(phases.last(), Some(Event::Released { .. })));
         for (_, name, operation, event_path) in events.iter() {
             assert_eq!(name, "demo");
