@@ -61,9 +61,6 @@ jobs:
         run: |
           arch-lint check
           bash hack/arch-lint-negative.sh
-      - name: Check
-        if: "!cancelled()"
-        run: cargo check --locked
       - name: Test
         if: "!cancelled()"
         run: cargo test --locked
