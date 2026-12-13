@@ -40,8 +40,9 @@ jobs:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
           cachix-signing-key: ${{ secrets.CACHIX_SIGNING_KEY }} # zizmor: ignore[secrets-outside-env]
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Cache dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
+      - name: Restore dependencies
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache/restore@v6.1.0
         with:
           path: |
             .cargo/registry
@@ -79,3 +80,17 @@ jobs:
       - name: Run audit
         if: "!cancelled()"
         run: cargo deny check
+      - name: Save dependencies
+        # actions/cache discards the cache when the job fails, which threw
+        # away the whole build on every run that tripped the audit.
+        if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
+        # A failed upload is a missed optimisation, not a broken build.
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache/save@v6.1.0
+        with:
+          path: |
+            .cargo/registry
+            .cargo/git
+            target
+            .cargo/advisory-dbs
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
