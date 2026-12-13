@@ -47,8 +47,10 @@ jobs:
             .cargo/registry
             .cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          # Keyed by job: the conformance run builds a different target/ than
+          # the build and test job, which used to race for the same key.
+          key: ${{ runner.os }}-cargo-${{ github.job }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-${{ github.job }}-
       - name: Run conformance
         id: conformance
         run: just tackle conformance
