@@ -39,6 +39,18 @@ jobs:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
           cachix-signing-key: ${{ secrets.CACHIX_SIGNING_KEY }} # zizmor: ignore[secrets-outside-env]
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache the crate sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
+        with:
+          path: |
+            .cargo/registry
+            .cargo/git
+          # Job-scoped, so it neither collides with the build job's key nor
+          # pulls a target directory this job has no use for. The licence
+          # check reads the crate sources, which would otherwise be fetched
+          # again on every fresh runner.
+          key: ${{ runner.os }}-cargo-${{ github.job }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-${{ github.job }}-
       - name: Cache the advisory database
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
         with:

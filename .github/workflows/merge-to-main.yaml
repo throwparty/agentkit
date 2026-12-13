@@ -53,6 +53,7 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/agentkit.audit.yaml'
+              - '.github/actions/setup-nix/**'
             docs:
               - 'docs/**'
               - '.github/workflows/docs.build.yaml'
