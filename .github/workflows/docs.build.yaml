@@ -34,14 +34,6 @@ jobs:
           cache-dependency-path: docs/yarn.lock
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # ratchet:actions/configure-pages@v6.0.0
-      - name: Restore cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
-        with:
-          path: |
-            docs/.docusaurus
-            docs/build
-          key: "${{ runner.os }}-build-and-deploy-${{ hashFiles('**/package-lock.json', '**/yarn.lock') }}-${{ hashFiles('**.css', '**.html', '**.json', '**.mdx', '**.svg', '**.tsx', '**.yml') }}"
-          restore-keys: "${{ runner.os }}-build-and-deploy-${{ hashFiles('**/package-lock.json', '**/yarn.lock') }}-"
       - name: Configure Yarn
         run: |
           yarn config set --home "npmScopes.$SCOPE.npmRegistryServer" "$REGISTRY"
