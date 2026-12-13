@@ -20,6 +20,7 @@ jobs:
     outputs:
       agentkit: ${{ steps.filter.outputs.agentkit }}
       agentkit-cargo: ${{ steps.filter.outputs.agentkit-cargo }}
+      audit: ${{ steps.filter.outputs.audit }}
       docs: ${{ steps.filter.outputs.docs }}
       nix: ${{ steps.filter.outputs.nix }}
       workflows: ${{ steps.filter.outputs.workflows }}
@@ -36,16 +37,34 @@ jobs:
             agentkit-cargo:
               - 'Cargo.toml'
               - 'Cargo.lock'
+            # Each job below also runs when the workflow or action that
+            # implements it changes, so an edit is exercised before it lands.
             agentkit:
               - 'crates/**'
               - 'deny.toml'
               - '.goreleaser.yaml'
+              - 'arch-lint.toml'
+              - '.github/workflows/agentkit.build-and-test.yaml'
+              - '.github/workflows/agentkit.build-and-test.darwin.yaml'
+              - '.github/workflows/agentkit.build-and-release.yaml'
+              - '.github/actions/setup-nix/**'
+            audit:
+              - 'crates/**'
+              - 'deny.toml'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/agentkit.audit.yaml'
             docs:
               - 'docs/**'
+              - '.github/workflows/docs.build.yaml'
+              - '.github/workflows/docs.deploy.yaml'
             nix:
               - 'nix/**'
+              - '.github/workflows/nix.lint.yaml'
+              - '.github/actions/setup-nix/**'
             workflows:
               - '.github/workflows/**'
+              - '.github/actions/**'
 
   test:
     name: Build and test
@@ -64,9 +83,7 @@ jobs:
   audit:
     name: Audit
     needs: changes
-    if: >
-      needs.changes.outputs.agentkit == 'true' ||
-      needs.changes.outputs.agentkit-cargo == 'true'
+    if: needs.changes.outputs.audit == 'true'
     permissions:
       contents: read
     uses: $/.github/workflows/agentkit.audit.yaml
