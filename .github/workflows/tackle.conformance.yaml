@@ -20,6 +20,9 @@ jobs:
   conformance:
     name: Conformance
     runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     defaults:
       run:
         shell: nix develop ./nix --command bash -euo pipefail {0} # zizmor: ignore[misfeature]

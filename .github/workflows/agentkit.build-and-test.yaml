@@ -21,6 +21,12 @@ jobs:
     name: Build and test
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # CI never inspects these binaries. Full debuginfo and incremental
+      # state dominate the size of the cached target directory and slow
+      # every link; neither buys anything on a fresh runner.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     defaults:
       run:
         shell: nix develop ./nix --command bash -euo pipefail {0} # zizmor: ignore[misfeature]
