@@ -5,8 +5,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow_ref }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
-  queue: max
+  # Superseded pushes cancel the run they replaced. queue is incompatible
+  # with cancel-in-progress, so the serialised backlog goes with it.
+  cancel-in-progress: true
 
 permissions: {}
 
