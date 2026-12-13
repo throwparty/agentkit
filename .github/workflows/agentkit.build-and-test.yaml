@@ -54,7 +54,6 @@ jobs:
             .cargo/registry
             .cargo/git
             target
-            .cargo/advisory-dbs
           # Keyed by job: the build and the conformance run write different
           # artifacts to target/, and raced to save the same key before this.
           key: ${{ runner.os }}-cargo-${{ github.job }}-${{ hashFiles('**/Cargo.lock') }}
@@ -82,9 +81,6 @@ jobs:
         if: "!cancelled()"
         timeout-minutes: 30
         run: LITTERBOX_DOCKER_TESTS=1 cargo test --locked -p agentkit-litterbox -- --ignored
-      - name: Run audit
-        if: "!cancelled()"
-        run: cargo deny check
       - name: Save dependencies
         # actions/cache discards the cache when the job fails, which threw
         # away the whole build on every run that tripped the audit.
@@ -97,5 +93,4 @@ jobs:
             .cargo/registry
             .cargo/git
             target
-            .cargo/advisory-dbs
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}

@@ -58,6 +58,19 @@ jobs:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
       CACHIX_SIGNING_KEY: ${{ secrets.CACHIX_SIGNING_KEY }}
 
+  audit:
+    name: Audit
+    needs: changes
+    if: >
+      needs.changes.outputs.agentkit == 'true' ||
+      needs.changes.outputs.agentkit-cargo == 'true'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/agentkit.audit.yaml
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      CACHIX_SIGNING_KEY: ${{ secrets.CACHIX_SIGNING_KEY }}
+
   build-docs:
     name: Build docs
     needs: changes

@@ -1,0 +1,51 @@
+name: "AgentKit: audit"
+
+on:
+  workflow_call:
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        description: Cachix authentication token used to push built store paths
+        required: false
+      CACHIX_SIGNING_KEY:
+        description: Cachix signing key used to push built store paths
+        required: false
+
+concurrency:
+  group: agentkit.audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  audit:
+    name: Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: nix develop ./nix --command bash -euo pipefail {0} # zizmor: ignore[misfeature]
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Nix
+        uses: $/.github/actions/setup-nix
+        with:
+          push-name: ${{ vars.CACHIX_PUSH_CACHE }}
+          pull-names: ${{ vars.CACHIX_PULL_CACHES }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          cachix-signing-key: ${{ secrets.CACHIX_SIGNING_KEY }} # zizmor: ignore[secrets-outside-env]
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache the advisory database
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # ratchet:actions/cache@v6.1.0
+        with:
+          path: .cargo/advisory-dbs
+          # Rolling key: entries are immutable, so a fixed key would pin the
+          # cache to the clone from the first run that populated it.
+          key: ${{ runner.os }}-cargo-advisory-dbs-${{ github.run_id }}
+          restore-keys: ${{ runner.os }}-cargo-advisory-dbs-
+      - name: Run audit
+        run: cargo deny check
