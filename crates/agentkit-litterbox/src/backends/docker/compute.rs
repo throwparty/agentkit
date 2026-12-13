@@ -15,10 +15,10 @@ use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use bollard::models::{ContainerCreateBody, HostConfig, PortBinding};
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptions, DownloadFromContainerOptionsBuilder,
-    ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptions,
+    InspectImageOptions, ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptions,
     UploadToContainerOptionsBuilder,
 };
-use bollard::{API_DEFAULT_VERSION, Docker};
+use bollard::Docker;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use tar::{Archive, Builder};
@@ -127,7 +127,7 @@ impl DockerCompute {
     }
 
     pub async fn ensure_image(&self, image: &str) -> Result<(), ComputeError> {
-        match self.client.inspect_image(image).await {
+        match self.client.inspect_image(image, None::<InspectImageOptions>).await {
             Ok(_) => Ok(()),
             Err(error) if is_not_found(&error) => self.pull_image(image).await,
             Err(error) => Err(ComputeError::ImageInspect {
@@ -149,7 +149,7 @@ impl DockerCompute {
 
     /// Whether an image is present locally, without pulling it.
     pub async fn image_present(&self, image: &str) -> Result<bool, ComputeError> {
-        match self.client.inspect_image(image).await {
+        match self.client.inspect_image(image, None::<InspectImageOptions>).await {
             Ok(_) => Ok(true),
             Err(error) if is_not_found(&error) => Ok(false),
             Err(error) => Err(ComputeError::ImageInspect {
@@ -735,7 +735,11 @@ fn connect_with_host(host: &str) -> Result<Docker, ComputeError> {
         "unix" => {
             #[cfg(unix)]
             {
-                Docker::connect_with_socket(rest, 120, API_DEFAULT_VERSION).map_err(|source| {
+                // Unpinned: bollard's default version runs ahead of the newest
+                // released daemon, and a pinned version makes every request
+                // from an older daemon a 400. Unversioned requests let each
+                // daemon answer at the newest version it supports.
+                Docker::connect_with_host(&format!("unix://{rest}")).map_err(|source| {
                     ComputeError::Connection {
                         source: backend_error(source),
                     }
