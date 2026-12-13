@@ -49,8 +49,10 @@ jobs:
             .cargo/git
             target
             .cargo/advisory-dbs
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          # Keyed by job: the build and the conformance run write different
+          # artifacts to target/, and raced to save the same key before this.
+          key: ${{ runner.os }}-cargo-${{ github.job }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-${{ github.job }}-
       - name: Lint
         if: "!cancelled()"
         run: cargo clippy --locked --all-targets --all-features
