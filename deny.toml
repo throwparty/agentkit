@@ -7,7 +7,7 @@ git-fetch-with-cli = true
 # chrono is unmaintained (RUSTSEC-2026-0543) and has no safe upgrade; it is
 # transitive through rmcp, schemars, oauth2 and opentelemetry. Exempt until
 # those dependencies move off it.
-ignore = ["RUSTSEC-2026-0249", "RUSTSEC-2026-0543"]
+ignore = ["RUSTSEC-2026-0543"]
 
 [bans]
 multiple-versions = "warn"
