@@ -80,7 +80,7 @@ fn wire_status(status: crate::agent::sink::ToolCallStatus) -> WireStatus {
 
 /// A usage update with the cumulative cost attached only when known.
 fn usage_update(used: u64, size: u64, cost: Option<f64>) -> UsageUpdate {
-    let update = UsageUpdate::new(used, size);
+    let update = UsageUpdate::new().used(used).size(size);
     match cost {
         Some(amount) => update.cost(Cost::new(amount, "USD")),
         None => update,

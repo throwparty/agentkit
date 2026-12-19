@@ -91,7 +91,7 @@ async fn send_usage_snapshot(
         .await
         .map_err(|err| Error::internal_error().data(err.to_string()))?;
     let cost = (usage.cost_usd > 0.0).then_some(usage.cost_usd);
-    let update = UsageUpdate::new(used, size);
+    let update = UsageUpdate::new().used(used).size(size);
     let update = match cost {
         Some(amount) => update.cost(Cost::new(amount, "USD")),
         None => update,
