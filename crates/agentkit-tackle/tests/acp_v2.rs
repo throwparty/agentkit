@@ -1351,7 +1351,9 @@ async fn v2_new_session_sends_a_usage_snapshot() {
         .on_receive_notification(
             async move |notification: v2::UpdateSessionNotification, _cx| {
                 if let v2::SessionUpdate::UsageUpdate(update) = &notification.update {
-                    handler.lock().unwrap().push((update.used, update.size));
+                    if let (Some(used), Some(size)) = (update.used.value(), update.size.value()) {
+                        handler.lock().unwrap().push((*used, *size));
+                    }
                 }
                 Ok(())
             },

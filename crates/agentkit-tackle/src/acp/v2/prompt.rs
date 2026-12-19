@@ -701,7 +701,7 @@ async fn run_compaction(
             .await
             .map_err(|err| err.to_string())?;
         let cost = (session_usage.cost_usd > 0.0).then_some(session_usage.cost_usd);
-        let update = UsageUpdate::new(after, context_size);
+        let update = UsageUpdate::new().used(after).size(context_size);
         let update = match cost {
             Some(amount) => update.cost(Cost::new(amount, "USD")),
             None => update,
