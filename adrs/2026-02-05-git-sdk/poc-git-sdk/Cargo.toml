@@ -4,7 +4,7 @@ harness = false
 
 [dependencies]
 git2 = "0.20"
-gix = "0.83"
+gix = "0.91"
 tempfile = "3.12"
 
 [dev-dependencies]
