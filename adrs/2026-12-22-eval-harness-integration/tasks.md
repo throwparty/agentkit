@@ -41,7 +41,7 @@ Add `eval/tackle/config.toml` with `credential_helper = "eval"`; `[endpoints.eva
 | Depends On |  |
 | References | tackle-config,secret-handling,model-change,config-helper-mounts,missing-key |
 
-### T-004: Add Harbor job configs
+### T-004: [x] Add Harbor job configs
 
 Add `eval/harbor/smoke.yaml` and `eval/harbor/swebench.yaml` using Harbor's built-in `acp` agent with an inline local agent definition. Set the command to `/opt/tackle/agentkit-tackle`; args `stdio --config-dir /opt/tackle/config --db-path /tmp/tackle-sessions.db`; `permission_mode=allow`; env `OPENCODE_API_KEY: ${OPENCODE_API_KEY}`; omit `model_name`. The SWE-bench config selects the SWE-bench Verified task source and committed instance list.
 
@@ -56,12 +56,12 @@ Add `eval/harbor/smoke.yaml` and `eval/harbor/swebench.yaml` using Harbor's buil
 
 ### T-005: Add just recipes for smoke and swebench
 
-Add `just eval smoke` and `just eval swebench`. Each runs `nix build --no-link --print-out-paths` for the static binary; constructs the `--mounts` JSON binding the binary to `/opt/tackle/agentkit-tackle`; the config to `/opt/tackle/config/config.toml`; and the helper to `/usr/local/bin/agentkit-credential-eval`; then calls `harbor run -c <job> --mounts <json>` with `OPENCODE_API_KEY` from the environment. Check the pinned Harbor version before running.
+Add `just eval smoke` and `just eval swebench`. Each runs `nix build --no-link --print-out-paths` for the static binary; constructs the `--mounts` JSON binding the binary to `/opt/tackle/agentkit-tackle`; the config to `/opt/tackle/config/config.toml`; the helper to `/usr/local/bin/agentkit-credential-eval`; and `eval/harbor/uv-constraints.txt` to `/opt/tackle/uv-constraints.txt`; then calls `harbor run -c <job> --mounts <json>` with `OPENCODE_API_KEY` from the environment. Check the pinned Harbor version before running.
 
 
 | Field | Value |
 |-------|-------|
-| Success Criteria | `just --list` shows both recipes; no new script or binary exists; a dry-run shows the three read-only mounts and the Nix store binary path; the key is only in the environment; a wrong Harbor version fails before Harbor runs. |
+| Success Criteria | `just --list` shows both recipes; no new script or binary exists; a dry-run shows the four read-only mounts and the Nix store binary path; the key is only in the environment; a wrong Harbor version fails before Harbor runs. |
 | Complexity | 🟡 Medium |
 | Effort | 2-4h |
 | Depends On | T-001,T-002,T-003,T-004 |

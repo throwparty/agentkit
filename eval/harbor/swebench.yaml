@@ -1,0 +1,36 @@
+schema_version: 2
+job_name: tackle-swebench
+jobs_dir: eval/runs/swebench
+n_samples: 1
+n_concurrent_trials: 1
+datasets:
+  - name: swe-bench/swe-bench-verified
+    version: sha256:b934b0cc3dc800fe945eaf9f1623329db97ee3133c706d20644524c7759fb341
+    task_names:
+      - astropy__astropy-12907
+      - astropy__astropy-13033
+      - django__django-10097
+      - django__django-10554
+      - matplotlib__matplotlib-13989
+agents:
+  - name: acp
+    env:
+      OPENCODE_API_KEY: "${OPENCODE_API_KEY}"
+      UV_CONSTRAINT: /opt/tackle/uv-constraints.txt
+    kwargs:
+      permission_mode: allow
+      registry_entry:
+        id: tackle
+        name: Tackle
+        version: 0.1.0
+        description: Tackle ACP agent
+        license: Apache-2.0
+        distribution:
+          local:
+            cmd: /opt/tackle/agentkit-tackle
+            args:
+              - stdio
+              - --config-dir
+              - /opt/tackle/config
+              - --db-path
+              - /tmp/tackle-sessions.db
