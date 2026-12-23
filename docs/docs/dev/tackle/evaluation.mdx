@@ -110,6 +110,22 @@ A smoke run with `hello-world/hello-world` completed with reward `1.0`,
 `eval/runs/smoke/tackle-smoke/`. The trial config records the four bind
 mounts. Harbor logs and artifacts contain no API key.
 
+## SWE-bench smoke
+
+`eval/harbor/swebench-instances.txt` currently lists one calibration instance,
+`astropy__astropy-12907`. On 2026-12-23, `just eval swebench` ran it through
+Harbor's `swe-bench/swe-bench-verified` task with the official verifier:
+
+- one trial, no exception, reward `0.0`;
+- `prompt_response.stopReason` was `max_turn_requests`;
+- the verifier wrote `verifier/report.json` with the official
+  `FAIL_TO_PASS`/`PASS_TO_PASS` report and `patch_applied: true`;
+- the trial config records four bind mounts and no API key appears in the
+  artifacts.
+
+The task verifier was not modified. The full instance list and baseline belong
+to the separate SWE-bench ADR.
+
 ## Static Tackle binary
 
 Nix builds `agentkit-tackle` as a static Linux binary from the unchanged

@@ -80,7 +80,7 @@ Run `just eval smoke` against a small Harbor task; inspect the mounted paths; co
 | Depends On | T-005 |
 | References | harbor-smoke,artifacts,config-helper-mounts,mount-missing,network-failure,missing-key |
 
-### T-007: Run SWE-bench smoke
+### T-007: [x] Run SWE-bench smoke
 
 Commit a small SWE-bench Verified instance list and run `just eval swebench` through Harbor's SWE-bench Verified tasks. Verify the task verifier applies the official test patch and grades with `swebench==4.0.3`; a known patch resolves or errors are recorded; save the calibration result for the separate SWE-bench ADR.
 
