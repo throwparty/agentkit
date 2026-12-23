@@ -1,0 +1,5 @@
+[credentials]
+# Host environment variable holding the provider API key. Set it in your
+# direnv configuration; the recipes pass its value to the container as
+# OPENCODE_API_KEY for the credential helper.
+env = "OPENCODE_API_KEY"

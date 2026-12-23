@@ -38,6 +38,31 @@ UV_CONSTRAINT="$PWD/eval/harbor/uv-constraints.txt" uv pip install \
 The constraint is passed to Harbor's agent environment so its setup installs
 the pinned SDK in the task container. Do not patch Harbor in place.
 
+## Tackle config and credential helper
+
+`eval/tackle/config.toml` is the committed user configuration for evaluation
+runs. It points endpoint `eval` at OpenCode Zen with the `deepseek-v4.1-flash`
+model and selects `credential_helper = "eval"`. It contains no secret.
+
+`eval/tackle/agentkit-credential-eval` implements the credential-helper
+protocol: Tackle invokes `agentkit-credential-eval get tackle eval` and the
+script prints `{"access_token":"..."}` from `OPENCODE_API_KEY`. A missing key
+fails with a named error and writes no token.
+
+```bash
+OPENCODE_API_KEY=test-key PATH="$PWD/eval/tackle:$PATH" \
+  agentkit-credential-eval get tackle eval
+# {"access_token":"test-key"}
+```
+
+Changing the model or endpoint means editing `config.toml`; the next run reads
+it. The config parses at Tackle startup:
+
+```bash
+target/debug/agentkit-tackle stdio --config-dir "$PWD/eval/tackle" \
+  --db-path /tmp/tackle-config-test.db < /dev/null
+```
+
 ## Static Tackle binary
 
 Nix builds `agentkit-tackle` as a static Linux binary from the unchanged
