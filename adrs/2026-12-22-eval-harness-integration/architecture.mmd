@@ -1,0 +1,18 @@
+flowchart LR
+    flake["nix/flake.nix + lock<br/>harbor package + static agentkit-tackle"]
+    devshell["nix develop<br/>harbor on PATH"]
+    assets["eval/tackle<br/>config.toml + credential helper"]
+    jobs["eval/harbor<br/>smoke.yaml + swebench.yaml"]
+    just["just eval smoke / swebench<br/>static path + --mounts JSON"]
+    harbor["harbor run"]
+    task["task container<br/>/opt/tackle/agentkit-tackle<br/>config + helper mounts"]
+    model["OpenCode Zen<br/>deepseek-v4.1-flash"]
+    results["Harbor artifacts<br/>result.json<br/>acp-events.jsonl<br/>acp-summary.json<br/>reward"]
+
+    flake --> devshell --> harbor
+    flake --> just
+    assets --> just
+    jobs --> just
+    just --> harbor --> task
+    task --> model
+    task --> results
