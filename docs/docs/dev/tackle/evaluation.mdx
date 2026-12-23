@@ -37,3 +37,31 @@ UV_CONSTRAINT="$PWD/eval/harbor/uv-constraints.txt" uv pip install \
 
 The constraint is passed to Harbor's agent environment so its setup installs
 the pinned SDK in the task container. Do not patch Harbor in place.
+
+## Static Tackle binary
+
+Nix builds `agentkit-tackle` as a static Linux binary from the unchanged
+workspace source. The pinned Rust toolchain carries the musl target and
+`cargo-zigbuild` links through `zig`; no static rustc or LLVM is built.
+
+```bash
+nix build ./nix#agentkit-tackle-static --no-link --print-out-paths
+```
+
+The package selects `x86_64-unknown-linux-musl` or
+`aarch64-unknown-linux-musl` from the host architecture. It uses
+`pkgs.pkgsStatic` dbus and openssl for the static C libraries, pins the
+`sqlx` git dependency hash, and disables ELF patching. The resulting
+`/nix/store/.../bin/agentkit-tackle` is mounted into Harbor task containers by
+the evaluation recipes.
+
+The check is:
+
+```bash
+P=$(nix build ./nix#agentkit-tackle-static --no-link --print-out-paths)
+ldd "$P/bin/agentkit-tackle"          # not a dynamic executable
+"$P/bin/agentkit-tackle" --version    # tackle 0.1.0
+docker run --rm \
+  -v "$P/bin/agentkit-tackle:/opt/tackle/agentkit-tackle:ro" \
+  debian:bookworm-slim /opt/tackle/agentkit-tackle --version
+```

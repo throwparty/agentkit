@@ -77,6 +77,8 @@
             "x86_64-pc-windows-gnu"
             "aarch64-unknown-linux-gnu"
             "aarch64-apple-darwin"
+            "x86_64-unknown-linux-musl"
+            "aarch64-unknown-linux-musl"
           ];
         };
         naersk' = pkgs.callPackage naersk {
@@ -311,6 +313,15 @@
         packages =
           let
             lib = nixpkgs.lib;
+            staticRustPlatform = pkgs.makeRustPlatform {
+              cargo = rustToolchain;
+              rustc = rustToolchain;
+            };
+            staticMuslTarget =
+              if pkgs.stdenv.hostPlatform.isAarch64 then
+                "aarch64-unknown-linux-musl"
+              else
+                "x86_64-unknown-linux-musl";
             mkAgentkitBin =
               bin: extraBins:
               let
@@ -350,6 +361,64 @@
             );
             agentkit-switchboard = mkAgentkitBin "switchboard" [ ];
             agentkit-tackle = mkAgentkitBin "tackle" [ ];
+            # Static Linux binary mounted into Harbor task containers by the
+            # evaluation setup. Built from the same workspace source and the
+            # pinned Rust toolchain with the musl target; cargo-zigbuild links
+            # through zig without building a static rustc/LLVM.
+            agentkit-tackle-static = staticRustPlatform.buildRustPackage {
+              pname = "agentkit-tackle-static";
+              version = "0.1.0";
+              src = ../.;
+              cargoLock = {
+                lockFile = ../Cargo.lock;
+                outputHashes = {
+                  "sqlx-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
+                };
+              };
+              nativeBuildInputs = with pkgs; [
+                cargo-zigbuild
+                zig
+                pkg-config
+              ] ++ [
+                pkgs.pkgsStatic.dbus
+                pkgs.pkgsStatic.openssl
+              ];
+              buildInputs = [
+                pkgs.pkgsStatic.dbus
+                pkgs.pkgsStatic.openssl
+              ];
+              env = {
+                PKG_CONFIG_ALLOW_CROSS = "1";
+                PKG_CONFIG_PATH = lib.concatStringsSep ":" [
+                  "${pkgs.pkgsStatic.dbus.dev}/lib/pkgconfig"
+                  "${pkgs.pkgsStatic.openssl.dev}/lib/pkgconfig"
+                ];
+              };
+              buildPhase = ''
+                runHook preBuild
+                export HOME="$TMPDIR"
+                export XDG_CACHE_HOME="$TMPDIR/.cache"
+                export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache"
+                cargo zigbuild --offline --release -j "$NIX_BUILD_CORES" \
+                  -p agentkit-tackle --bin agentkit-tackle \
+                  --target ${staticMuslTarget}
+                runHook postBuild
+              '';
+              installPhase = ''
+                runHook preInstall
+                mkdir -p "$out/bin"
+                cp target/${staticMuslTarget}/release/agentkit-tackle "$out/bin/"
+                runHook postInstall
+              '';
+              doCheck = false;
+              dontPatchELF = true;
+              meta = {
+                description = "Tackle statically linked for Harbor evaluation containers";
+                homepage = "https://agentkit.throw.party/docs/user/tackle/";
+                license = lib.licenses.asl20;
+                mainProgram = "agentkit-tackle";
+              };
+            };
           };
         checks = {
           inherit (self.packages.${system})

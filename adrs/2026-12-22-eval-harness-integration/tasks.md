@@ -15,7 +15,7 @@ Add Harbor as a pinned flake input and build its Python environment with uv2nix 
 | Depends On |  |
 | References | harbor-nix,pinned-runner,harbor-from-nix,runner-mismatch |
 
-### T-002: Build static agentkit-tackle with Nix
+### T-002: [x] Build static agentkit-tackle with Nix
 
 Add a Nix package that builds `agentkit-tackle` statically from the unchanged workspace source for Linux x86_64 and aarch64; expose it as a flake package and in the devshell. No source under `crates/agentkit-tackle/` changes.
 
