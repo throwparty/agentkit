@@ -104,6 +104,12 @@ Each recipe builds the static binary, constructs the read-only mount list
 with `eval/harbor/smoke.yaml` or `eval/harbor/swebench.yaml`. Results stay in
 `eval/runs/smoke` or `eval/runs/swebench`.
 
+A smoke run with `hello-world/hello-world` completed with reward `1.0`,
+`stopReason: end_turn`, ACP initialize protocol version 1, and
+`agent/acp-events.jsonl` plus `agent/acp-summary.json` under
+`eval/runs/smoke/tackle-smoke/`. The trial config records the four bind
+mounts. Harbor logs and artifacts contain no API key.
+
 ## Static Tackle binary
 
 Nix builds `agentkit-tackle` as a static Linux binary from the unchanged

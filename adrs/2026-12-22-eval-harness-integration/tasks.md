@@ -67,7 +67,7 @@ Add `just eval smoke` and `just eval swebench`. Each runs `nix build --no-link -
 | Depends On | T-001,T-002,T-003,T-004 |
 | References | recipes,secret-handling,error-clarity,harbor-smoke,no-added-code |
 
-### T-006: Run live Harbor smoke
+### T-006: [x] Run live Harbor smoke
 
 Run `just eval smoke` against a small Harbor task; inspect the mounted paths; confirm Harbor starts its ACP agent and Tackle completes a session; inspect `agent/acp-events.jsonl` and `agent/acp-summary.json`; record the result.
 
