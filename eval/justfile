@@ -1,0 +1,35 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set working-directory := ".."
+
+_run job config:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    credential_env="$(python3 -c 'import tomllib; print(tomllib.load(open("eval/config.toml", "rb"))["credentials"].get("env", ""))')"
+    if [ -z "$credential_env" ]; then
+      echo "eval/config.toml [credentials] must set env" >&2
+      exit 1
+    fi
+    if [ -z "${!credential_env:-}" ]; then
+      echo "$credential_env is not set (set it in your direnv configuration)" >&2
+      exit 1
+    fi
+    export OPENCODE_API_KEY="${!credential_env}"
+    binary_dir="$(nix build ./nix#agentkit-tackle-static --no-link --print-out-paths)"
+    binary="$binary_dir/bin/agentkit-tackle"
+    mounts="$(jq -n \
+      --arg binary "$binary" \
+      --arg config "$PWD/eval/tackle/config.toml" \
+      --arg helper "$PWD/eval/tackle/agentkit-credential-eval" \
+      --arg constraints "$PWD/eval/harbor/uv-constraints.txt" \
+      '[
+        {type: "bind", source: $binary, target: "/opt/tackle/agentkit-tackle", read_only: true},
+        {type: "bind", source: $config, target: "/opt/tackle/config/config.toml", read_only: true},
+        {type: "bind", source: $helper, target: "/usr/local/bin/agentkit-credential-eval", read_only: true},
+        {type: "bind", source: $constraints, target: "/opt/tackle/uv-constraints.txt", read_only: true}
+      ]')"
+    job_name="tackle-{{job}}-$(date -u +%Y%m%dT%H%M%SZ)-$(python3 -c 'import uuid; print(uuid.uuid4())')"
+    harbor run -c "eval/harbor/{{config}}" --job-name "$job_name" --mounts "$mounts"
+
+smoke: (_run "smoke" "smoke.yaml")
+swebench: (_run "swebench" "swebench.yaml")
+
