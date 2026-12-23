@@ -28,5 +28,8 @@ adrs/**/target/
 # Probe build artefacts
 /maps/**/evidence/build/
 
+# Generated Harbor evaluation runs
+/eval/runs/
+
 # POC screenshots are regenerated locally, never committed
 adrs/**/poc/*/evidence/*.png
