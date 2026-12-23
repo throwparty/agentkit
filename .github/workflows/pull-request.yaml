@@ -69,6 +69,8 @@ jobs:
               - '.github/workflows/docs.deploy.yaml'
             nix:
               - 'nix/**'
+              - 'eval/**'
+              - 'justfile'
               - '.github/workflows/nix.lint.yaml'
               - '.github/actions/setup-nix/**'
             tackle-conformance:

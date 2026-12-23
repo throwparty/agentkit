@@ -110,6 +110,20 @@ A smoke run with `hello-world/hello-world` completed with reward `1.0`,
 `eval/runs/smoke/tackle-smoke/`. The trial config records the four bind
 mounts. Harbor logs and artifacts contain no API key.
 
+## Static checks
+
+`just eval check` evaluates the flake package and devshell without building
+them; parses `eval/tackle/config.toml`; checks both Harbor job configs for the
+agent command, permission mode, environment references and absence of
+`model_name`; and exercises the credential helper with and without
+`OPENCODE_API_KEY`. It needs no Docker, Harbor, network or model call.
+
+```bash
+just eval check
+```
+
+The root `just lint` recipe invokes it.
+
 ## SWE-bench smoke
 
 `eval/harbor/swebench-instances.txt` currently lists one calibration instance,

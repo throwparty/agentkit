@@ -18,6 +18,7 @@ fmt:
 lint:
     just nix lint
     just workflows lint
+    just eval check
     cargo clippy --all-targets --all-features -- -D warnings
     arch-lint check
     bash hack/arch-lint-negative.sh
