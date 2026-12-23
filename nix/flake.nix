@@ -7,6 +7,12 @@
       url = "github:agentclientprotocol/acp-tck";
       flake = false;
     };
+    # Harbor is a plain source tree, not a flake; uv2nix resolves its
+    # committed uv.lock into a hermetic Python environment.
+    harbor = {
+      url = "github:harbor-framework/harbor/v0.31.0";
+      flake = false;
+    };
     flake-utils.url = "github:numtide/flake-utils";
     naersk = {
       url = "github:nix-community/naersk";
@@ -44,6 +50,7 @@
     {
       acp-tck,
       flake-utils,
+      harbor,
       naersk,
       nixpkgs,
       pyproject-build-systems,
@@ -115,6 +122,25 @@
                 );
           in
           pythonSet.mkVirtualEnv "acp-tck-env" workspace.deps.default;
+        # Harbor's repository is a uv workspace (root harbor plus packages/*).
+        # uv2nix resolves the committed uv.lock into one virtualenv.
+        harborEnv =
+          let
+            workspace = uv2nix.lib.workspace.loadWorkspace {
+              workspaceRoot = "${harbor}";
+            };
+            pythonSet =
+              (pkgs.callPackage pyproject-nix.build.packages {
+                python = pkgs.python314;
+              }).overrideScope
+                (
+                  pkgs.lib.composeManyExtensions [
+                    pyproject-build-systems.overlays.default
+                    (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
+                  ]
+                );
+          in
+          pythonSet.mkVirtualEnv "harbor-env" workspace.deps.default;
       in
       {
         devShells.default =
@@ -192,6 +218,7 @@
                 cargo-zigbuild
                 cosign
                 goreleaser
+                harborEnv
                 jujutsu
                 mdformat
                 mingwBinutils
