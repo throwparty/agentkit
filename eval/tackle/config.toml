@@ -1,0 +1,13 @@
+credential_helper = "eval"
+
+[turns]
+max_model_requests = 100
+
+[endpoints.eval]
+base_url = "https://opencode.ai/zen/v1"
+wire_format = "openai-chat-completions"
+auth = "helper"
+models = ["deepseek-v4.1-flash"]
+
+[defaults]
+model = "eval/deepseek-v4.1-flash"

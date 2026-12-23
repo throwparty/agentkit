@@ -28,9 +28,9 @@ Add a Nix package that builds `agentkit-tackle` statically from the unchanged wo
 | Depends On |  |
 | References | static-tackle,reproducible-inputs,static-tackle-ac,static-build-failure |
 
-### T-003: Commit Tackle config and credential helper
+### T-003: [x] Commit Tackle config and credential helper
 
-Add `eval/tackle/config.toml` with `credential_helper = "eval"`; `[endpoints.eval]` for OpenCode Zen; `wire_format = "openai-chat-completions"`; `auth = "helper"`; `models = ["deepseek-v4.1-flash"]`; `[defaults] model = "eval/deepseek-v4.1-flash"`. Add executable `eval/tackle/agentkit-credential-eval` printing `access_token` from `TACKLE_API_KEY`.
+Add `eval/tackle/config.toml` with `credential_helper = "eval"`; `[endpoints.eval]` for OpenCode Zen; `wire_format = "openai-chat-completions"`; `auth = "helper"`; `models = ["deepseek-v4.1-flash"]`; `[defaults] model = "eval/deepseek-v4.1-flash"`. Add executable `eval/tackle/agentkit-credential-eval` printing `access_token` from `OPENCODE_API_KEY`.
 
 
 | Field | Value |
@@ -43,7 +43,7 @@ Add `eval/tackle/config.toml` with `credential_helper = "eval"`; `[endpoints.eva
 
 ### T-004: Add Harbor job configs
 
-Add `eval/harbor/smoke.yaml` and `eval/harbor/swebench.yaml` using Harbor's built-in `acp` agent with an inline local agent definition. Set the command to `/opt/tackle/agentkit-tackle`; args `stdio --config-dir /opt/tackle/config --db-path /tmp/tackle-sessions.db`; `permission_mode=allow`; env `TACKLE_API_KEY: ${TACKLE_API_KEY}`; omit `model_name`. The SWE-bench config selects the SWE-bench Verified task source and committed instance list.
+Add `eval/harbor/smoke.yaml` and `eval/harbor/swebench.yaml` using Harbor's built-in `acp` agent with an inline local agent definition. Set the command to `/opt/tackle/agentkit-tackle`; args `stdio --config-dir /opt/tackle/config --db-path /tmp/tackle-sessions.db`; `permission_mode=allow`; env `OPENCODE_API_KEY: ${OPENCODE_API_KEY}`; omit `model_name`. The SWE-bench config selects the SWE-bench Verified task source and committed instance list.
 
 
 | Field | Value |
@@ -56,7 +56,7 @@ Add `eval/harbor/smoke.yaml` and `eval/harbor/swebench.yaml` using Harbor's buil
 
 ### T-005: Add just recipes for smoke and swebench
 
-Add `just eval smoke` and `just eval swebench`. Each runs `nix build --no-link --print-out-paths` for the static binary; constructs the `--mounts` JSON binding the binary to `/opt/tackle/agentkit-tackle`; the config to `/opt/tackle/config/config.toml`; and the helper to `/usr/local/bin/agentkit-credential-eval`; then calls `harbor run -c <job> --mounts <json>` with `TACKLE_API_KEY` from the environment. Check the pinned Harbor version before running.
+Add `just eval smoke` and `just eval swebench`. Each runs `nix build --no-link --print-out-paths` for the static binary; constructs the `--mounts` JSON binding the binary to `/opt/tackle/agentkit-tackle`; the config to `/opt/tackle/config/config.toml`; and the helper to `/usr/local/bin/agentkit-credential-eval`; then calls `harbor run -c <job> --mounts <json>` with `OPENCODE_API_KEY` from the environment. Check the pinned Harbor version before running.
 
 
 | Field | Value |
@@ -95,7 +95,7 @@ Commit a small SWE-bench Verified instance list and run `just eval swebench` thr
 
 ### T-008: Add PR-safe checks and docs
 
-Add static checks that evaluate the flake; parse `eval/tackle/config.toml`; validate job config syntax and the helper without Harbor or model calls. Write the docs page under `docs/docs/dev/tackle/` covering flake inputs; static package; mounted paths; job configs; pinned Harbor and SDK versions; `TACKLE_API_KEY`; recipes and artifacts.
+Add static checks that evaluate the flake; parse `eval/tackle/config.toml`; validate job config syntax and the helper without Harbor or model calls. Write the docs page under `docs/docs/dev/tackle/` covering flake inputs; static package; mounted paths; job configs; pinned Harbor and SDK versions; `OPENCODE_API_KEY`; recipes and artifacts.
 
 
 | Field | Value |
