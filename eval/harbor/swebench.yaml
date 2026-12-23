@@ -7,11 +7,7 @@ datasets:
   - name: swe-bench/swe-bench-verified
     version: sha256:b934b0cc3dc800fe945eaf9f1623329db97ee3133c706d20644524c7759fb341
     task_names:
-      - astropy__astropy-12907
-      - astropy__astropy-13033
-      - django__django-10097
-      - django__django-10554
-      - matplotlib__matplotlib-13989
+      - swe-bench/astropy__astropy-12907
 agents:
   - name: acp
     env:
