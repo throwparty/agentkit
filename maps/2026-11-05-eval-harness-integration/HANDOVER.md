@@ -11,20 +11,25 @@ launcher and no registry publication. First baseline model:
 
 ## ADR
 
-`adrs/2026-12-22-eval-harness-integration/` is at the **tasks** stage:
+`adrs/2026-12-22-eval-harness-integration/` is **implemented**:
 
-- `spec.toon` / `spec.md`: FR-001 to FR-007; NFR-001 to NFR-006; AC-001 to
-  AC-007; EC-001 to EC-007. Scope is running Tackle in Harbor and grading
-  SWE-bench with the official verifier.
+- `spec.toon` / `spec.md`: status `implemented`; FR-001 to FR-007; NFR-001 to
+  NFR-006; AC-001 to AC-007; EC-001 to EC-007.
 - `plan.toon` / `plan.md`: Nix packages Harbor and a static `agentkit-tackle`;
   committed `eval/tackle` config and helper; `eval/harbor` job configs; two
-  `just eval` recipes using `harbor run --mounts`. No eval image; crate; CLI;
-  scripts; report tool; launcher or registry publication.
-- `tasks.toon` / `tasks.md`: T-001 to T-009.
+  `just eval` recipes using `harbor run --mounts`.
+- `tasks.toon` / `tasks.md`: T-001 to T-009 all `[x]`.
 - `architecture.mmd`: data flow.
 
-All four validate and render through `adr.build.sh`. Next is implementation,
-starting with T-001 (Harbor Nix package and SDK pin).
+Implemented checks: Harbor 0.31.0 from `nix develop`; static binary runs in
+`debian:bookworm-slim`; `just eval smoke` reward 1.0; `just eval swebench`
+one calibration instance with official verifier; oracle run reward 1.0;
+`just eval check`; 339 lib tests; ACP v1/v2 conformance `CONFORMANT`;
+arch-lint clean. Documentation lives at
+`docs/docs/dev/tackle/evaluation.mdx`.
+
+The separate SWE-bench bring-up ADR remains the follow-on for the full
+instance list, cache, budget and baseline.
 
 ## Next
 

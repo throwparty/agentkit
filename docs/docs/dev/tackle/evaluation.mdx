@@ -42,12 +42,30 @@ the pinned SDK in the task container. Do not patch Harbor in place.
 
 `eval/tackle/config.toml` is the committed user configuration for evaluation
 runs. It points endpoint `eval` at OpenCode Zen with the `deepseek-v4.1-flash`
-model and selects `credential_helper = "eval"`. It contains no secret.
+model and selects `credential_helper = "eval"`. It also sets
+`[turns] max_model_requests = 100`; Tackle's default cap of 8 ends the task
+turn with `max_turn_requests` after only a few tool calls. It contains no
+secret.
 
 `eval/tackle/agentkit-credential-eval` implements the credential-helper
 protocol: Tackle invokes `agentkit-credential-eval get tackle eval` and the
-script prints `{"access_token":"..."}` from `OPENCODE_API_KEY`. A missing key
-fails with a named error and writes no token.
+script prints `{"access_token":"..."}` from the container-side `OPENCODE_API_KEY`
+variable. It rejects other commands, components or identities, including MCP
+credential lookups. A missing key fails with a named error and writes no token.
+
+The provider credential comes from a host environment variable named in
+`eval/config.toml`:
+
+```toml
+[credentials]
+env = "OPENCODE_API_KEY"
+```
+
+Set `OPENCODE_API_KEY` in your local, gitignored `.envrc` (for example with an
+`export` from your secret manager); the repository does not read credential
+files. The recipes require the variable to be non-empty and pass its value to
+the container as `OPENCODE_API_KEY`; the helper reads only `OPENCODE_API_KEY`. Change
+`eval/config.toml` to name another host environment variable.
 
 ```bash
 OPENCODE_API_KEY=test-key PATH="$PWD/eval/tackle:$PATH" \
@@ -66,13 +84,14 @@ target/debug/agentkit-tackle stdio --config-dir "$PWD/eval/tackle" \
 ## Harbor job configuration
 
 `eval/harbor/smoke.yaml` runs a small Harbor task; `eval/harbor/swebench.yaml`
-runs five SWE-bench Verified instances. Both use Harbor's built-in `acp` agent
-with an inline local agent definition:
+runs the five SWE-bench Verified tasks named in its `task_names` list against a
+pinned dataset version. Both use Harbor's built-in `acp` agent with an inline
+local agent definition:
 
 - command `/opt/tackle/agentkit-tackle` with `stdio`, `--config-dir` and
   `--db-path`;
 - `permission_mode: allow`;
-- `OPENCODE_API_KEY` expanded from the environment and
+- `OPENCODE_API_KEY` expanded from the recipe's environment and
   `UV_CONSTRAINT=/opt/tackle/uv-constraints.txt`;
 - no `model_name`; the committed Tackle config fixes the model.
 
@@ -90,33 +109,37 @@ the task container. The SWE-bench job leaves the task verifier and its official
 
 ## Recipes
 
-Enter the devshell first so `harbor`, `jq` and `nix` are available. Both
-recipes require `OPENCODE_API_KEY` in the environment; they fail before Harbor if
-it is missing or if `harbor --version` is not `0.31.0`.
+Enter the Linux devshell first so `harbor`, `jq`, `python3` and `nix` are
+available. The run recipes require a Linux host and a Docker daemon that can
+see the checkout and the Nix store paths used for the bind mounts. Both
+recipes resolve the configured credential from `eval/config.toml` and fail
+before Harbor if no key resolves. Harbor is pinned by the flake input and the
+ACP SDK by `eval/harbor/uv-constraints.txt`; the recipes do not duplicate those
+pins.
 
 ```bash
-OPENCODE_API_KEY=... just eval smoke
-OPENCODE_API_KEY=... just eval swebench
+just eval smoke
+just eval swebench
 ```
 
 Each recipe builds the static binary, constructs the read-only mount list
 (binary, config, helper and `uv-constraints.txt`), and calls `harbor run -c`
-with `eval/harbor/smoke.yaml` or `eval/harbor/swebench.yaml`. Results stay in
-`eval/runs/smoke` or `eval/runs/swebench`.
+with `eval/harbor/smoke.yaml` or `eval/harbor/swebench.yaml` and a unique
+timestamp-and-UUID `--job-name`. Every run gets a fresh job directory under
+`eval/runs/smoke` or `eval/runs/swebench`; earlier results are kept.
 
 A smoke run with `hello-world/hello-world` completed with reward `1.0`,
 `stopReason: end_turn`, ACP initialize protocol version 1, and
 `agent/acp-events.jsonl` plus `agent/acp-summary.json` under
-`eval/runs/smoke/tackle-smoke/`. The trial config records the four bind
+`eval/runs/smoke/`. The trial config records the four bind
 mounts. Harbor logs and artifacts contain no API key.
 
 ## Static checks
 
 `just eval check` evaluates the flake package and devshell without building
-them; parses `eval/tackle/config.toml`; checks both Harbor job configs for the
-agent command, permission mode, environment references and absence of
-`model_name`; and exercises the credential helper with and without
-`OPENCODE_API_KEY`. It needs no Docker, Harbor, network or model call.
+them and exercises the credential helper with and without
+`OPENCODE_API_KEY`. It needs no Docker, Harbor or model call; a cold Nix store
+may fetch locked flake inputs.
 
 ```bash
 just eval check
@@ -126,19 +149,48 @@ The root `just lint` recipe invokes it.
 
 ## SWE-bench smoke
 
-`eval/harbor/swebench-instances.txt` currently lists one calibration instance,
-`astropy__astropy-12907`. On 2026-12-23, `just eval swebench` ran it through
-Harbor's `swe-bench/swe-bench-verified` task with the official verifier:
+`eval/harbor/swebench.yaml` `task_names` lists five calibration instances:
+`astropy__astropy-12907`, `django__django-10097`,
+`matplotlib__matplotlib-13989`, `pytest-dev__pytest-10051` and
+`sympy__sympy-11618`. A fresh `just eval swebench` executes all five against
+the pinned dataset version.
 
-- one trial, no exception, reward `0.0`;
-- `prompt_response.stopReason` was `max_turn_requests`;
-- the verifier wrote `verifier/report.json` with the official
-  `FAIL_TO_PASS`/`PASS_TO_PASS` report and `patch_applied: true`;
+On 2026-12-23, a one-instance calibration run covered only
+`swe-bench/astropy__astropy-12907` through Harbor's
+`swe-bench/swe-bench-verified` task with the official verifier:
+
+- one trial, no exception, reward `1.0`, in 5m58s;
+- `prompt_response.stopReason` was `end_turn`; the latest `usage_update`
+  reported 31,082 tokens of context (not a trial total; Harbor's ACP v1 token
+  totals remain `null`);
+- the verifier wrote `verifier/report.json` with `resolved: true`, all
+  `FAIL_TO_PASS` and `PASS_TO_PASS` tests passing, and
+  `patch_successfully_applied: true`;
 - the trial config records four bind mounts and no API key appears in the
-  artifacts.
+  artifacts;
+- the same task with Harbor's `oracle` agent resolved with reward `1.0`, so the
+  official verifier path is live.
 
-The task verifier was not modified. The full instance list and baseline belong
-to the separate SWE-bench ADR.
+The task verifier was not modified. On 2026-12-30, a five-instance run of the
+committed `task_names` completed with no exceptions: `astropy__astropy-12907`,
+`matplotlib__matplotlib-13989`, `pytest-dev__pytest-10051` and
+`sympy__sympy-11618` scored `1.0`; `django__django-10097` scored `0.0`. The
+sympy trial ended with `max_turn_requests` after its verifier still resolved the
+patch. The full baseline belongs to the separate SWE-bench ADR.
+
+## Acceptance checks
+
+- `nix develop ./nix -c harbor --version` prints `0.31.0`.
+- `nix build ./nix#agentkit-tackle-static` produces a non-dynamic Linux binary
+  that runs in `debian:bookworm-slim`.
+- `just eval smoke` completed with reward `1.0`; the 2026-12-23 single-instance
+  calibration completed with reward `1.0`; the oracle run on that trial
+  resolved with reward `1.0`.
+- `just eval check` passed without Docker, Harbor or a model call.
+- `cargo test -p agentkit-tackle --lib` passed 339 tests.
+- `just tackle conformance` reported `CONFORMANT` for ACP v1 and v2.
+- `arch-lint check` found 0 errors and 0 warnings.
+- No file under `crates/agentkit-tackle/src` changed.
 
 ## Static Tackle binary
 
@@ -155,7 +207,9 @@ The package selects `x86_64-unknown-linux-musl` or
 `pkgs.pkgsStatic` dbus and openssl for the static C libraries, pins the
 `sqlx` git dependency hash, and disables ELF patching. The resulting
 `/nix/store/.../bin/agentkit-tackle` is mounted into Harbor task containers by
-the evaluation recipes.
+the evaluation recipes. The package is available on Linux as
+`agentkit-tackle-static`; the recipes build it on demand rather than keeping
+it in the default development shell.
 
 The check is:
 
