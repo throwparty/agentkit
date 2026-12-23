@@ -33,3 +33,18 @@ _run job config:
 smoke: (_run "smoke" "smoke.yaml")
 swebench: (_run "swebench" "swebench.yaml")
 
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+    case "$system" in
+      *-linux) nix eval --raw "./nix#packages.${system}.agentkit-tackle-static.drvPath" >/dev/null ;;
+    esac
+    nix eval --raw "./nix#devShells.${system}.default.drvPath" >/dev/null
+    output="$(OPENCODE_API_KEY=check PATH="$PWD/eval/tackle:$PATH" agentkit-credential-eval get tackle eval)"
+    [ "$output" = '{"access_token":"check"}' ]
+    if OPENCODE_API_KEY= PATH="$PWD/eval/tackle:$PATH" agentkit-credential-eval get tackle eval >/dev/null 2>&1; then
+      echo "credential helper must fail without OPENCODE_API_KEY" >&2
+      exit 1
+    fi
+    echo "evaluation static checks passed"

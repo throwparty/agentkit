@@ -40,3 +40,5 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Run flake check
         run: just nix lint
+      - name: Run evaluation checks
+        run: just eval check

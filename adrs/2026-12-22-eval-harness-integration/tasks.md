@@ -93,7 +93,7 @@ Commit a small SWE-bench Verified instance list and run `just eval swebench` thr
 | Depends On | T-005 |
 | References | swebench-job,swebench-task,swebench-failure,artifacts,error-clarity,network-failure |
 
-### T-008: Add PR-safe checks and docs
+### T-008: [x] Add PR-safe checks and docs
 
 Add static checks that evaluate the flake; parse `eval/tackle/config.toml`; validate job config syntax and the helper without Harbor or model calls. Write the docs page under `docs/docs/dev/tackle/` covering flake inputs; static package; mounted paths; job configs; pinned Harbor and SDK versions; `OPENCODE_API_KEY`; recipes and artifacts.
 
