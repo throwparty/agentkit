@@ -1,0 +1,29 @@
+schema_version: 2
+job_name: tackle-smoke
+jobs_dir: eval/runs/smoke
+n_samples: 1
+n_concurrent_trials: 1
+tasks:
+  - name: hello-world/hello-world
+agents:
+  - name: acp
+    env:
+      OPENCODE_API_KEY: "${OPENCODE_API_KEY}"
+      UV_CONSTRAINT: /opt/tackle/uv-constraints.txt
+    kwargs:
+      permission_mode: allow
+      registry_entry:
+        id: tackle
+        name: Tackle
+        version: 0.1.0
+        description: Tackle ACP agent
+        license: Apache-2.0
+        distribution:
+          local:
+            cmd: /opt/tackle/agentkit-tackle
+            args:
+              - stdio
+              - --config-dir
+              - /opt/tackle/config
+              - --db-path
+              - /tmp/tackle-sessions.db

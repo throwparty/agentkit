@@ -63,6 +63,31 @@ target/debug/agentkit-tackle stdio --config-dir "$PWD/eval/tackle" \
   --db-path /tmp/tackle-config-test.db < /dev/null
 ```
 
+## Harbor job configuration
+
+`eval/harbor/smoke.yaml` runs a small Harbor task; `eval/harbor/swebench.yaml`
+runs five SWE-bench Verified instances. Both use Harbor's built-in `acp` agent
+with an inline local agent definition:
+
+- command `/opt/tackle/agentkit-tackle` with `stdio`, `--config-dir` and
+  `--db-path`;
+- `permission_mode: allow`;
+- `OPENCODE_API_KEY` expanded from the environment and
+  `UV_CONSTRAINT=/opt/tackle/uv-constraints.txt`;
+- no `model_name`; the committed Tackle config fixes the model.
+
+The defines are validated with:
+
+```bash
+nix develop ./nix -c harbor run -c eval/harbor/smoke.yaml --print-config
+nix develop ./nix -c harbor run -c eval/harbor/swebench.yaml --print-config
+```
+
+The recipes mount the Nix-built binary, `eval/tackle/config.toml`,
+`eval/tackle/agentkit-credential-eval` and `eval/harbor/uv-constraints.txt` into
+the task container. The SWE-bench job leaves the task verifier and its official
+`swebench==4.0.3` grading untouched.
+
 ## Static Tackle binary
 
 Nix builds `agentkit-tackle` as a static Linux binary from the unchanged
