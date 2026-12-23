@@ -1,0 +1,39 @@
+---
+sidebar_position: 5
+---
+
+# Evaluation in Harbor
+
+Tackle is evaluated by running it as an ACP agent inside Harbor task
+containers. The scope of this setup is running the harness against benchmarks
+such as SWE-bench Verified. It does not evaluate prompts or skills.
+
+## Pinned runner
+
+Harbor is provided by the Nix development shell at version `0.31.0`, pinned as
+a flake input in `nix/flake.nix` and `nix/flake.lock`.
+
+```bash
+nix develop ./nix -c harbor --version
+```
+
+Harbor's ACP runner provisions `agent-client-protocol` in the task container
+when it starts. Harbor 0.31.0 imports `text_block` and `EnvVarAuthMethod`,
+which `agent-client-protocol` 1.x removed. The evaluation configuration
+therefore constrains the container installation with
+`eval/harbor/uv-constraints.txt`:
+
+```text
+agent-client-protocol==0.12.1
+```
+
+`0.12.1` is the last 0.x release that exports both symbols. The test is:
+
+```bash
+UV_CONSTRAINT="$PWD/eval/harbor/uv-constraints.txt" uv pip install \
+  --python <venv>/bin/python agent-client-protocol
+<venv>/bin/python -c 'from acp import text_block; from acp.schema import EnvVarAuthMethod'
+```
+
+The constraint is passed to Harbor's agent environment so its setup installs
+the pinned SDK in the task container. Do not patch Harbor in place.

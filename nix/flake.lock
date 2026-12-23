@@ -77,6 +77,23 @@
         "type": "github"
       }
     },
+    "harbor": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797893413,
+        "narHash": "sha256-xEG/wmRe/r1eJa+nntLiCnuJoJOKiKUu1ywStA9jreU=",
+        "owner": "harbor-framework",
+        "repo": "harbor",
+        "rev": "15914b6bf3ada75f581c65bcf7c0715e786c13d7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "harbor-framework",
+        "ref": "v0.31.0",
+        "repo": "harbor",
+        "type": "github"
+      }
+    },
     "naersk": {
       "inputs": {
         "fenix": "fenix",
@@ -164,6 +181,7 @@
       "inputs": {
         "acp-tck": "acp-tck",
         "flake-utils": "flake-utils",
+        "harbor": "harbor",
         "naersk": "naersk",
         "nixpkgs": "nixpkgs",
         "pyproject-build-systems": "pyproject-build-systems",

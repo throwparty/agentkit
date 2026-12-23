@@ -1,51 +1,42 @@
 # Handover: `eval-harness-integration`
 
-The map has moved from landscape research to delivery. Decision: **Harbor is
-the single runner**. It has native SWE-bench tasks and ACP; skill lift is a
-paired-job script. BenchFlow's `bench skills eval` is better UX, but its
-SWE-bench path is an adoption and parity project, so it is not the single stack.
+Map complete: all 18 tickets answered or abandoned. The map records the
+decision and points at `adrs/2026-12-22-eval-harness-integration`.
 
-The adapter is wrapper-only: a `tackle-acp` launcher plus an ACP registry entry.
-No Tackle product change is required.
+Decision: **Harbor is the single runner**. Harbor's built-in ACP agent runs
+`agentkit-tackle` directly in generated task images; there is no separate
+launcher and no registry publication. First baseline model:
+`deepseek-v4.1-flash` via OpenCode Zen (`https://opencode.ai/zen/v1`,
+`openai-chat-completions`).
 
-## Frontier (next probes)
+## ADR
 
-| Ticket | Question |
-| --- | --- |
-| **T-005** | How does a Tackle prompt package map to a Harbor skill directory or to a staged project prompt? |
-| **T-006** | How do we observe prompt invocation, tool calls, tokens and cost in Harbor's trajectory and results? |
-| **T-008** | How do we isolate untrusted prompt packages and workspaces, and who approves project trust? |
-| **T-015** | Does a 5-instance SWE-bench Verified overlap agree between Harbor and the official harness? |
-| **T-016** | Does the launcher work with Harbor's generic ACP agent, including `skills_dir`, trust approval and model routing? |
-| **T-017** | Which instance IDs, model snapshot and provider define the first baseline? |
+`adrs/2026-12-22-eval-harness-integration/` is at the **tasks** stage:
 
-Blocked behind them: T-007 (result schema), T-011 (CI policy), T-012 (authoring
-workflow), T-013 (MVP acceptance).
+- `spec.toon` / `spec.md`: FR-001 to FR-007; NFR-001 to NFR-006; AC-001 to
+  AC-007; EC-001 to EC-007. Scope is running Tackle in Harbor and grading
+  SWE-bench with the official verifier.
+- `plan.toon` / `plan.md`: Nix packages Harbor and a static `agentkit-tackle`;
+  committed `eval/tackle` config and helper; `eval/harbor` job configs; two
+  `just eval` recipes using `harbor run --mounts`. No eval image; crate; CLI;
+  scripts; report tool; launcher or registry publication.
+- `tasks.toon` / `tasks.md`: T-001 to T-009.
+- `architecture.mmd`: data flow.
 
-## What is already settled
-
-- **T-001:** BenchFlow has no native SWE-bench adapter. Harbor-format tasks
-  import, but parity is unproven and adoption is parity-gated.
-- **T-002:** Harbor can run paired with/without jobs and a small script can
-  compute lift. There is no native lift report.
-- **T-003:** Tackle is ACP-native; a wrapper-only launcher works. Prompts must
-  be staged in the project tree; trust is a runner permission concern; state is
-  isolated with `--config-dir` and `--db-path`.
-- **T-009:** goreleaser already builds the target matrix; ship the launcher in
-  the archive and publish an ACP registry entry.
-- **T-010:** start with a 25-instance SWE-bench Verified subset at 3 trials.
-- **T-014:** the test patch is carried; the official pass rule is unproven.
-
-## Assumptions
-
-- "Sui Bench" was read as **SWE-bench**; "Gittix WeBench" as **get SWE-bench**.
-- "Skills" here means a reusable Tackle prompt package; `.agents/skills` is out
-  of scope.
-- Stars are a dated snapshot (2026-11-05) and a weak signal.
+All four validate and render through `adr.build.sh`. Next is implementation,
+starting with T-001 (Harbor Nix package and SDK pin).
 
 ## Next
 
-Probe the frontier. Then write **ADR A — eval harness adapters** for the
-launcher, registry entry, prompt staging, Harbor job configs, and result schema.
-**ADR B — SWE-bench bring-up** follows. **ADR C — MCP capability benchmarks** is
-optional.
+1. `/adr.tasks eval-harness-integration`: break the plan into tasks.
+2. T-001 first: resolve the Harbor 0.31.0 / ACP Python SDK mismatch
+   (`text_block` and `EnvVarAuthMethod` missing from PyPI
+   `agent-client-protocol` 1.2.0rc1) and pin the tested pair.
+3. Separate ADR B: SWE-bench bring-up (dataset, image cache, 5-instance smoke,
+   CI budget, baseline).
+
+## Evidence
+
+All ticket evidence is under `evidence/`; T-016 also records a local ACP probe
+of the built Tackle binary (`initialize`, `session/new`, prompt expansion,
+`stop_reason: end_turn`).
