@@ -368,7 +368,14 @@
             agentkit-tackle-static = staticRustPlatform.buildRustPackage {
               pname = "agentkit-tackle-static";
               version = "0.1.0";
-              src = ../.;
+              src = lib.fileset.toSource {
+                root = ../.;
+                fileset = lib.fileset.unions [
+                  ../Cargo.toml
+                  ../Cargo.lock
+                  ../crates
+                ];
+              };
               cargoLock = {
                 lockFile = ../Cargo.lock;
                 outputHashes = {

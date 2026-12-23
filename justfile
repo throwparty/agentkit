@@ -1,4 +1,5 @@
 mod docs "docs"
+mod eval "eval"
 mod nix "nix"
 mod switchboard "crates/agentkit-switchboard"
 mod tackle "crates/agentkit-tackle"

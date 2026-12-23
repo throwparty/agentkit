@@ -54,7 +54,7 @@ Add `eval/harbor/smoke.yaml` and `eval/harbor/swebench.yaml` using Harbor's buil
 | Depends On | T-003 |
 | References | harbor-job,swebench-job,artifacts,harbor-smoke,mount-missing |
 
-### T-005: Add just recipes for smoke and swebench
+### T-005: [x] Add just recipes for smoke and swebench
 
 Add `just eval smoke` and `just eval swebench`. Each runs `nix build --no-link --print-out-paths` for the static binary; constructs the `--mounts` JSON binding the binary to `/opt/tackle/agentkit-tackle`; the config to `/opt/tackle/config/config.toml`; the helper to `/usr/local/bin/agentkit-credential-eval`; and `eval/harbor/uv-constraints.txt` to `/opt/tackle/uv-constraints.txt`; then calls `harbor run -c <job> --mounts <json>` with `OPENCODE_API_KEY` from the environment. Check the pinned Harbor version before running.
 

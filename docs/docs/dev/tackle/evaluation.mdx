@@ -88,6 +88,22 @@ The recipes mount the Nix-built binary, `eval/tackle/config.toml`,
 the task container. The SWE-bench job leaves the task verifier and its official
 `swebench==4.0.3` grading untouched.
 
+## Recipes
+
+Enter the devshell first so `harbor`, `jq` and `nix` are available. Both
+recipes require `OPENCODE_API_KEY` in the environment; they fail before Harbor if
+it is missing or if `harbor --version` is not `0.31.0`.
+
+```bash
+OPENCODE_API_KEY=... just eval smoke
+OPENCODE_API_KEY=... just eval swebench
+```
+
+Each recipe builds the static binary, constructs the read-only mount list
+(binary, config, helper and `uv-constraints.txt`), and calls `harbor run -c`
+with `eval/harbor/smoke.yaml` or `eval/harbor/swebench.yaml`. Results stay in
+`eval/runs/smoke` or `eval/runs/swebench`.
+
 ## Static Tackle binary
 
 Nix builds `agentkit-tackle` as a static Linux binary from the unchanged
