@@ -39,7 +39,7 @@
     "@rspack/binding-darwin-arm64": "^2.3.7",
     "@rspack/core": "^2.3.7",
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "typescript": "~6.0.3"
   },
   "browserslist": {
