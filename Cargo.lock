@@ -1803,9 +1803,9 @@ checksum = "d45ed4d99334da2a2f221504e8ffc8ad09baf2a452b154465a976bfde697b004"
 
 [[package]]
 name = "html-to-markdown-rs"
-version = "4.0.1"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e23757ed5f3d9a500f452a480ba0e098a84ab4e85bcc2816e992edf454ffb11d"
+checksum = "4b1cd1e62e704e190f35e3470af8e8f08a50d558cfa82075f7e3cc692eb573b6"
 dependencies = [
  "ahash",
  "astral-html",
