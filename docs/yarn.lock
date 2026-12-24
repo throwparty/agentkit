@@ -1929,10 +1929,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@chevrotain/regexp-to-ast@npm:13.3.0":
-  version: 13.3.0
-  resolution: "@chevrotain/regexp-to-ast@npm:13.3.0"
-  checksum: 10c0/b6809d70fc83836678f61c9a6ad2cf020b8566738e3de313b32c49f7681e2b1279d69fe0858b724ffa09568c1ed513ef3b07821570d3390fb2c98a48b577c669
+"@chevrotain/regexp-to-ast@npm:13.4.0":
+  version: 13.4.0
+  resolution: "@chevrotain/regexp-to-ast@npm:13.4.0"
+  checksum: 10c0/4b0a29a0860a0eb2adcb97ed7f7b9ba92f08e5204ec30f94095a3660b7a17db59495d1b6c43286c5c868a9d74044b5363589856c59b36f26f10c8fd380e66c7e
   languageName: node
   linkType: hard
 
@@ -5025,7 +5025,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@throwparty/agentkit-docs@workspace:."
   dependencies:
-    "@chevrotain/regexp-to-ast": "npm:13.3.0"
+    "@chevrotain/regexp-to-ast": "npm:13.4.0"
     "@cmfcmf/docusaurus-search-local": "npm:^2.0.1"
     "@docusaurus/core": "npm:^3.10.2"
     "@docusaurus/faster": "npm:^3.10.2"
