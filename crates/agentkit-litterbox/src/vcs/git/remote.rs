@@ -34,7 +34,6 @@ pub fn install_remote_in(
                 let carried = specs
                     .iter()
                     .filter_map(Result::ok)
-                    .flatten()
                     .any(|spec| spec == SANDBOX_REFSPEC);
                 drop(remote);
                 if !carried {
@@ -231,7 +230,6 @@ mod tests {
             .expect("specs")
             .iter()
             .filter_map(Result::ok)
-            .flatten()
             .map(str::to_string)
             .collect();
 
@@ -280,7 +278,6 @@ mod tests {
             .expect("specs")
             .iter()
             .filter_map(Result::ok)
-            .flatten()
             .map(str::to_string)
             .collect();
         assert_eq!(
