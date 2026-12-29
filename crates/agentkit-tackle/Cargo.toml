@@ -24,7 +24,7 @@ agent-client-protocol = {version = "5.0.0", features = [
 ]}
 clap = {version = "4", features = ["derive"]}
 futures = "0.3"
-git2 = "0.21"
+git2 = "0.22"
 http = "1"
 jiff = {version = "1.0", features = ["serde"]}
 rig-core = {version = "0.47.1", features = ["reqwest"]}

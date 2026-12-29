@@ -412,7 +412,7 @@ impl Scm for GitScm {
         for branch in branches {
             let (branch, _) =
                 branch.map_err(|source| SandboxError::from(GitError::BranchList { source }))?;
-            if let Some(name) = branch.name().ok().flatten()
+            if let Some(name) = branch.name().ok()
                 && let Some(slug) = name.strip_prefix("litterbox/")
             {
                 sandboxes.push(slug.to_string());
@@ -622,7 +622,7 @@ impl Vcs for GitVcs {
         let any = branches.any(|branch| {
             branch
                 .ok()
-                .and_then(|(branch, _)| branch.name().ok().flatten().map(str::to_string))
+                .and_then(|(branch, _)| branch.name().ok().map(str::to_string))
                 .is_some_and(|name| name.starts_with("litterbox/"))
         });
         if !any {
