@@ -8,6 +8,10 @@ datasets:
     version: sha256:b934b0cc3dc800fe945eaf9f1623329db97ee3133c706d20644524c7759fb341
     task_names:
       - swe-bench/astropy__astropy-12907
+      - swe-bench/django__django-10097
+      - swe-bench/matplotlib__matplotlib-13989
+      - swe-bench/pytest-dev__pytest-10051
+      - swe-bench/sympy__sympy-11618
 agents:
   - name: acp
     env:
