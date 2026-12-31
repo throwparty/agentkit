@@ -70,6 +70,7 @@
             throwparty.overlays.default
           ];
         };
+        inherit (pkgs) lib;
         rustToolchain = pkgs.rust-bin.stable.latest.default.override {
           targets = [
             "wasm32-wasip1"
@@ -81,354 +82,117 @@
             "aarch64-unknown-linux-musl"
           ];
         };
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
+        };
         naersk' = pkgs.callPackage naersk {
           cargo = rustToolchain;
           rustc = rustToolchain;
         };
-        # arch-lint is not in nixpkgs and ships no flake, so build the pinned
-        # upstream source with naersk. It enforces the ACP module boundary
-        # (acp::common / acp::v1 / acp::v2) declared in arch-lint.toml.
-        archLint = naersk'.buildPackage {
-          pname = "arch-lint";
-          version = "0.11.0";
-          src = pkgs.fetchFromGitHub {
-            owner = "ynishi";
-            repo = "arch-lint";
-            rev = "5023cf0a463c33fcd4fac0328847b349ee765b2b";
-            hash = "sha256-qpktpL2WInzweUFSWFwJMhe1e0W1av9N0pZ9qnoUsA0=";
-          };
-          cargoBuildOptions =
-            opts:
-            opts
-            ++ [
-              "-p"
-              "arch-lint-cli"
-            ];
+        archLint = pkgs.callPackage ./packages/arch-lint.nix {
+          naersk = naersk';
         };
-        inherit (pkgs.lib) getExe getExe';
-        mingwBinutils = pkgs.pkgsCross.mingwW64.buildPackages.binutils;
-        acpTck =
-          let
-            workspace = uv2nix.lib.workspace.loadWorkspace {
-              workspaceRoot = "${acp-tck}";
+        acpTck = pkgs.callPackage ./packages/python-env.nix {
+          inherit pkgs pyproject-build-systems pyproject-nix uv2nix;
+          python = pkgs.python314;
+          pname = "acp-tck-env";
+          workspaceRoot = acp-tck;
+        };
+        harborEnv = pkgs.callPackage ./packages/python-env.nix {
+          inherit pkgs pyproject-build-systems pyproject-nix uv2nix;
+          python = pkgs.python314;
+          pname = "harbor-env";
+          workspaceRoot = harbor;
+          dependencies = {
+            harbor = [ ];
+          };
+        };
+        agentkitSource = lib.fileset.toSource {
+          root = ../.;
+          fileset = lib.fileset.unions [
+            ../Cargo.toml
+            ../Cargo.lock
+            ../crates
+          ];
+        };
+        cargoLockOutputHashes = {
+          "sqlx-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
+        };
+        mkAgentkit = args: pkgs.callPackage ./packages/agentkit-binary.nix (
+          {
+            src = agentkitSource;
+            lockFile = ../Cargo.lock;
+            inherit rustPlatform cargoLockOutputHashes;
+          }
+          // args
+        );
+        agentkitPackages =
+          {
+            agentkit-lens = mkAgentkit {
+              crate = "agentkit-lens";
+              binary = "agentkit-lens";
+              description = "MCP server for web search and URL fetching";
             };
-            pythonSet =
-              (pkgs.callPackage pyproject-nix.build.packages {
-                python = pkgs.python314;
-              }).overrideScope
-                (
-                  pkgs.lib.composeManyExtensions [
-                    pyproject-build-systems.overlays.default
-                    (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
-                  ]
-                );
-          in
-          pythonSet.mkVirtualEnv "acp-tck-env" workspace.deps.default;
-        # Harbor's repository is a uv workspace (root harbor plus packages/*).
-        # uv2nix resolves the committed uv.lock into one virtualenv.
-        harborEnv =
-          let
-            workspace = uv2nix.lib.workspace.loadWorkspace {
-              workspaceRoot = "${harbor}";
+            agentkit-litterbox = mkAgentkit {
+              crate = "agentkit-litterbox";
+              binary = "agentkit-litterbox";
+              description = "MCP server for sandboxed agent development";
+              extraBins = lib.optionals pkgs.stdenv.isDarwin [ "litterbox-seatbelt-helper" ];
             };
-            pythonSet =
-              (pkgs.callPackage pyproject-nix.build.packages {
-                python = pkgs.python314;
-              }).overrideScope
-                (
-                  pkgs.lib.composeManyExtensions [
-                    pyproject-build-systems.overlays.default
-                    (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
-                  ]
-                );
-          in
-          pythonSet.mkVirtualEnv "harbor-env" workspace.deps.default;
+            agentkit-switchboard = mkAgentkit {
+              crate = "agentkit-switchboard";
+              binary = "agentkit-switchboard";
+              description = "Local model gateway and credential broker";
+            };
+            agentkit-tackle = mkAgentkit {
+              crate = "agentkit-tackle";
+              binary = "agentkit-tackle";
+              description = "Agent Client Protocol coding agent";
+            };
+          }
+          // lib.optionalAttrs pkgs.stdenv.isLinux {
+            agentkit-lens-static = mkAgentkit {
+              crate = "agentkit-lens";
+              binary = "agentkit-lens";
+              description = "Statically linked MCP server for web search and URL fetching";
+              static = true;
+            };
+            agentkit-litterbox-static = mkAgentkit {
+              crate = "agentkit-litterbox";
+              binary = "agentkit-litterbox";
+              description = "Statically linked MCP server for sandboxed agent development";
+              static = true;
+            };
+            agentkit-switchboard-static = mkAgentkit {
+              crate = "agentkit-switchboard";
+              binary = "agentkit-switchboard";
+              description = "Statically linked local model gateway and credential broker";
+              static = true;
+            };
+            agentkit-tackle-static = mkAgentkit {
+              crate = "agentkit-tackle";
+              binary = "agentkit-tackle";
+              description = "Tackle statically linked for Harbor evaluation containers";
+              static = true;
+            };
+          };
       in
       {
-        devShells.default =
-          let
-            inherit (throwparty.devShells.${system}) commonTools githubActions nodejs_24;
-            inherit (throwparty.lib) mergeShells mkToolVersions;
-            inherit (pkgs)
-              bats
-              cargo-auditable
-              cargo-binstall
-              cargo-deny
-              cargo-zigbuild
-              cosign
-              dbus
-              goreleaser
-              jujutsu
-              mold
-              nixfmt
-              openssl
-              otel-desktop-viewer
-              pkg-config
-              prettier
-              python3
-              rustup
-              sccache
-              shellcheck
-              syft
-              toml-sort
-              yq-go
-              zig
-              ;
-            # mdformat with the frontmatter plugin: without it mdformat
-            # rewrites `---` YAML frontmatter into a heading, corrupting
-            # definition files (personas, actors, prompts).
-            mdformat = pkgs.mdformat.withPlugins (ps: [ ps.mdformat-frontmatter ]);
-            rustup-wrapped = pkgs.writeShellScriptBin "rustup" "
-              case \"\${1}_\${2}_\" in
-                target_add_|target_install_) exit 0 ;;
-                *) exec ${pkgs.rustup}/bin/rustup \"\$@\" ;;
-              esac
-            ";
-            rustToolVersions = mkToolVersions {
-              inherit pkgs;
-              name = "default";
-              commands = ''
-                ${getExe mdformat} --version
-                ${getExe nixfmt} --version
-                ${getExe openssl} version
-                ${getExe otel-desktop-viewer} --version
-                ${getExe python3} --version
-                ${getExe' rustToolchain "cargo"} --version
-                printf "goreleaser %s\n" "$(${getExe goreleaser} --version | grep GitVersion | awk '{print $2}')"
-                printf "pkg-config %s\n" "$(${getExe pkg-config} --version | head -n 1)"
-                ${getExe' rustToolchain "rustc"} --version
-                ${getExe bats} --version
-                printf "cargo-binstall %s\n" "$(${getExe cargo-binstall} --version 2>/dev/null || true)"
-                printf "cargo-zigbuild %s\n" "$(${getExe cargo-zigbuild} --version 2>/dev/null || true)"
-                ${getExe cosign} --version
-                printf "prettier %s\n" "$(${getExe prettier} --version)"
-                ${getExe syft} --version
-                printf "shellcheck %s\n" "$(${getExe shellcheck} --version | grep '^version:' | awk '{print $2}')"
-                printf "toml-sort %s\n" "$(${getExe toml-sort} --version)"
-                printf "yq %s\n" "$(${getExe yq-go} --version 2>/dev/null || true)"
-                ${getExe zig} version
-              '';
-            };
-            rustShell = pkgs.mkShell {
-              nativeBuildInputs = [
-                acpTck
-                archLint
-                bats
-                cargo-auditable
-                cargo-binstall
-                cargo-deny
-                cargo-zigbuild
-                cosign
-                goreleaser
-                harborEnv
-                jujutsu
-                mdformat
-                mingwBinutils
-                mold
-                nixfmt
-                otel-desktop-viewer
-                pkg-config
-                prettier
-                python3
-                rustToolchain
-                rustup-wrapped
-                sccache
-                shellcheck
-                syft
-                toml-sort
-                yq-go
-                zig
-              ]
-              ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.bubblewrap ];
-              buildInputs = [
-                dbus
-                openssl
-              ]
-              # GUI evaluation inputs (adrs/2026-11-30-rust-ui-framework-eval).
-              # They are Linux-only: their packages are marked unsupported on
-              # Darwin, and a shell that names them fails to evaluate there.
-              ++ pkgs.lib.optionals pkgs.stdenv.isLinux (
-                with pkgs;
-                [
-                  wayland
-                  wayland-protocols
-                  libxkbcommon
-                  vulkan-loader
-                  mesa
-                  fontconfig
-                  libxcb
-                  xorg.libX11
-                  xorg.libXcursor
-                  xorg.libXi
-                  xorg.libXrandr
-                  grim
-                  wtype
-                ]
-              );
-              shellHook =
-                let
-                  # Embed Nix library paths in RPATH of cargo-built binaries so
-                  # they can find Nix-provided shared libs (e.g. libdbus-1.so.3
-                  # for agentkit-credential-keychain) at runtime without setting
-                  # LD_LIBRARY_PATH globally (which breaks system binaries like git).
-                  rpathFlags = pkgs.lib.concatMapStringsSep " " (p: "-C link-arg=-Wl,-rpath,${p}") (
-                    pkgs.lib.splitString ":" (
-                      pkgs.lib.makeLibraryPath (
-                        [
-                          dbus
-                          openssl
-                        ]
-                        # GUI evaluation: winit and wgpu load these at runtime.
-                        ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
-                          pkgs.libxkbcommon
-                          pkgs.wayland
-                          pkgs.vulkan-loader
-                          pkgs.mesa
-                          pkgs.fontconfig
-                          pkgs.freetype
-                        ]
-                      )
-                    )
-                  );
-                in
-                ''
-                  cat ${rustToolVersions}
-                  export RUSTUP_HOME="$PWD/.rustup"
-                  export CARGO_HOME="$PWD/.cargo"
-                  export RUSTFLAGS="${rpathFlags}''${RUSTFLAGS:+ $RUSTFLAGS}"
-                  mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
-                  rustup toolchain link nix "$(dirname "$(readlink -f "$(type -P rustc)")")/.."
-                  rustup default nix
-                  export PATH="$CARGO_HOME/bin:$PATH"
-                '';
-            };
-          in
-          (mergeShells [
-            commonTools
-            githubActions
-            nodejs_24
-            rustShell
-          ]);
-
-        packages =
-          let
-            lib = nixpkgs.lib;
-            staticRustPlatform = pkgs.makeRustPlatform {
-              cargo = rustToolchain;
-              rustc = rustToolchain;
-            };
-            staticMuslTarget =
-              if pkgs.stdenv.hostPlatform.isAarch64 then
-                "aarch64-unknown-linux-musl"
-              else
-                "x86_64-unknown-linux-musl";
-            mkAgentkitBin =
-              bin: extraBins:
-              let
-                qualifiedBin = "agentkit-${bin}";
-                names = [ qualifiedBin ] ++ extraBins;
-                nameFilter = lib.concatMapStringsSep " or " (name: ".target.name == \"${name}\"") names;
-              in
-              naersk'.buildPackage {
-                pname = qualifiedBin;
-                version = "0.1.0";
-                src = ../.;
-                copyBinsFilter = ''
-                  select(.reason == "compiler-artifact" and .executable != null and .profile.test == false and (${nameFilter}))
-                '';
-                nativeBuildInputs = with pkgs; [
-                  pkg-config
-                  dbus
-                  openssl
-                ];
-                buildInputs = with pkgs; [
-                  dbus
-                  openssl
-                ];
-
-                meta = {
-                  description = "Provides fetch and search tools backed by various search engines.";
-                  homepage = "https://agentkit.throw.party/docs/user/${bin}/";
-                  license = lib.licenses.asl20;
-                  mainProgram = "agentkit-${bin}";
-                };
-              };
-          in
-          {
-            agentkit-lens = mkAgentkitBin "lens" [ ];
-            agentkit-litterbox = mkAgentkitBin "litterbox" (
-              lib.optionals pkgs.stdenv.isDarwin [ "litterbox-seatbelt-helper" ]
-            );
-            agentkit-switchboard = mkAgentkitBin "switchboard" [ ];
-            agentkit-tackle = mkAgentkitBin "tackle" [ ];
-            # Static Linux binary mounted into Harbor task containers by the
-            # evaluation setup. Built from the same workspace source and the
-            # pinned Rust toolchain with the musl target; cargo-zigbuild links
-            # through zig without building a static rustc/LLVM.
-            agentkit-tackle-static = staticRustPlatform.buildRustPackage {
-              pname = "agentkit-tackle-static";
-              version = "0.1.0";
-              src = lib.fileset.toSource {
-                root = ../.;
-                fileset = lib.fileset.unions [
-                  ../Cargo.toml
-                  ../Cargo.lock
-                  ../crates
-                ];
-              };
-              cargoLock = {
-                lockFile = ../Cargo.lock;
-                outputHashes = {
-                  "sqlx-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
-                };
-              };
-              nativeBuildInputs = with pkgs; [
-                cargo-zigbuild
-                zig
-                pkg-config
-              ] ++ [
-                pkgs.pkgsStatic.dbus
-                pkgs.pkgsStatic.openssl
-              ];
-              buildInputs = [
-                pkgs.pkgsStatic.dbus
-                pkgs.pkgsStatic.openssl
-              ];
-              env = {
-                PKG_CONFIG_ALLOW_CROSS = "1";
-                PKG_CONFIG_PATH = lib.concatStringsSep ":" [
-                  "${pkgs.pkgsStatic.dbus.dev}/lib/pkgconfig"
-                  "${pkgs.pkgsStatic.openssl.dev}/lib/pkgconfig"
-                ];
-              };
-              buildPhase = ''
-                runHook preBuild
-                export HOME="$TMPDIR"
-                export XDG_CACHE_HOME="$TMPDIR/.cache"
-                export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache"
-                cargo zigbuild --offline --release -j "$NIX_BUILD_CORES" \
-                  -p agentkit-tackle --bin agentkit-tackle \
-                  --target ${staticMuslTarget}
-                runHook postBuild
-              '';
-              installPhase = ''
-                runHook preInstall
-                mkdir -p "$out/bin"
-                cp target/${staticMuslTarget}/release/agentkit-tackle "$out/bin/"
-                runHook postInstall
-              '';
-              doCheck = false;
-              dontPatchELF = true;
-              meta = {
-                description = "Tackle statically linked for Harbor evaluation containers";
-                homepage = "https://agentkit.throw.party/docs/user/tackle/";
-                license = lib.licenses.asl20;
-                mainProgram = "agentkit-tackle";
-              };
-            };
-          };
+        devShells.default = pkgs.callPackage ./devshell.nix {
+          inherit
+            pkgs
+            system
+            throwparty
+            rustToolchain
+            archLint
+            acpTck
+            harborEnv
+            ;
+        };
+        packages = agentkitPackages;
         checks = {
-          inherit (self.packages.${system})
+          inherit (agentkitPackages)
             agentkit-lens
             agentkit-litterbox
             agentkit-switchboard
@@ -444,6 +208,14 @@
           agentkit-litterbox
           agentkit-switchboard
           agentkit-tackle
+          ;
+      }
+      // nixpkgs.lib.optionalAttrs final.stdenv.isLinux {
+        inherit (self.packages.${final.system})
+          agentkit-lens-static
+          agentkit-litterbox-static
+          agentkit-switchboard-static
+          agentkit-tackle-static
           ;
       };
     };
