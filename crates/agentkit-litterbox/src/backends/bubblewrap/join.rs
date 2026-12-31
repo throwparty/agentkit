@@ -145,7 +145,7 @@ pub fn run(
     let user = descriptors[Namespace::User.index()].as_raw_fd();
     // SAFETY: the descriptor is a namespace descriptor and the ioctl only
     // reads it.
-    let owner = unsafe { libc::ioctl(user, NS_GET_USERNS, 0) };
+    let owner = unsafe { libc::ioctl(user, NS_GET_USERNS as _, 0) };
     if owner < 0 {
         return Err(Error::failed(format!(
             "the owning user namespace could not be read: {}",
